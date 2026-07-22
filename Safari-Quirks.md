@@ -1,13 +1,13 @@
 # Safari Quirks
 
-This page is the cross-cutting reference for the specific Safari/WebKit behaviors `viaduct` works around. It's organized by **quirk**, not by source file — the subsystem pages ([[Manifest Transform]], [[Runtime Shim]], [[Analyzer]], [[OAuth Bridge]], [[Build and Install]]) link *into* here for the "why is Safari like this" explanation.
+This page is the cross-cutting reference for the specific Safari/WebKit behaviors `viaduct` works around. It's organized by **quirk**, not by source file, the subsystem pages ([[Manifest Transform]], [[Runtime Shim]], [[Analyzer]], [[OAuth Bridge]], [[Build and Install]]) link *into* here for the "why is Safari like this" explanation.
 
 Each entry follows the same shape:
 
-> **Quirk** — what Safari does or doesn't do.
-> **Symptom** — how it breaks a converted extension.
-> **Handling** — what viaduct does about it.
-> **Source** — file + commit.
+> **Quirk**: what Safari does or doesn't do.
+> **Symptom**: how it breaks a converted extension.
+> **Handling**: what viaduct does about it.
+> **Source**: file + commit.
 
 Every entry cites the commit that introduced or fixed it. Safari version notes reflect Safari 18.x / 26 unless stated otherwise.
 
@@ -19,23 +19,23 @@ See [[Manifest Transform]] for the transform pass and [[Runtime Shim]] for the c
 
 ### A1. Safari rejects a persistent MV3 background
 
-**Quirk.** Safari refuses to load any MV3 manifest whose background is persistent: *"A manifest_version >= 3 must be non-persistent."* It also has no concept of a service worker background — the background must be a **page**.
+**Quirk.** Safari refuses to load any MV3 manifest whose background is persistent: *"A manifest_version >= 3 must be non-persistent."* It also has no concept of a service worker background, the background must be a **page**.
 
 **Symptom.** The extension fails to load outright, or (for an MV3 service-worker background) has no reachable background context at all, so `runtime.connect()` from the popup gets *"No onConnect listeners found."*
 
 **Handling.** `transformManifest` forces `persistent: false` on MV2 backgrounds. `convertServiceWorkerToBackgroundPage` rewrites an MV3 `service_worker` into a generated `background.html` page and sets `background = { page, persistent: false }`.
 
-**Source.** `src/manifest/manifest.ts` (`transformManifest`), `src/runtime/shim.ts` (`convertServiceWorkerToBackgroundPage`) — `bd3bbc7`.
+**Source.** `src/manifest/manifest.ts` (`transformManifest`), `src/runtime/shim.ts` (`convertServiceWorkerToBackgroundPage`), `bd3bbc7`.
 
 ### A2. `background.type: "module"` silently breaks the popup
 
-**Quirk.** A module background page is deferred; it hasn't finished evaluating when the popup opens and calls into it. Safari surfaces no error — the background just isn't ready.
+**Quirk.** A module background page is deferred; it hasn't finished evaluating when the popup opens and calls into it. Safari surfaces no error, the background just isn't ready.
 
 **Symptom.** Silent popup failures: the popup opens but its init RPCs into the background never resolve, and the click-bridge (A5) finds no registered listeners because the module hasn't run.
 
 **Handling.** `transformManifest` strips `background.type: "module"` unless `--keep-module` is passed. `convertServiceWorkerToBackgroundPage` additionally loads the converted SW as a **classic** `<script>` (not `type="module"`) when it has no ES-module syntax of its own, so listener registration completes during the page's synchronous parse. Module is kept only for bundles that truly need it (own `import`/`export`, `import.meta`, or deferred webpack-chunk ordering).
 
-**Source.** `src/manifest/manifest.ts`, `src/runtime/shim.ts` (`convertServiceWorkerToBackgroundPage`, `swNeedsModule`) — `bd3bbc7`, README "silent popup failures".
+**Source.** `src/manifest/manifest.ts`, `src/runtime/shim.ts` (`convertServiceWorkerToBackgroundPage`, `swNeedsModule`), `bd3bbc7`, README "silent popup failures".
 
 ### A3. An `18.*` max-version cap hides the extension
 
@@ -53,40 +53,40 @@ See [[Manifest Transform]] for the transform pass and [[Runtime Shim]] for the c
 
 **Symptom.** Manifest load fails; the extension won't install.
 
-**Handling.** `transformManifest` keeps the first 4 Safari-readable chords (declaration order) and strips `suggested_key` from the rest — those commands still exist and stay bindable in Safari → Settings → Extensions, they just lose their default chord. Only Safari-platform chords count toward the limit; windows/linux-only chords are already dead keys.
+**Handling.** `transformManifest` keeps the first 4 Safari-readable chords (declaration order) and strips `suggested_key` from the rest, those commands still exist and stay bindable in Safari → Settings → Extensions, they just lose their default chord. Only Safari-platform chords count toward the limit; windows/linux-only chords are already dead keys.
 
-**Source.** `src/manifest/manifest.ts` (`transformManifest`, `hasSafariSuggestedKey`) — `d3fcb9a`.
+**Source.** `src/manifest/manifest.ts` (`transformManifest`, `hasSafariSuggestedKey`), `d3fcb9a`.
 
-### A5. Safari never dispatches `action.onClicked` (or `commands.onCommand`) — the flagship quirk
+### A5. Safari never dispatches `action.onClicked` (or `commands.onCommand`), the flagship quirk
 
-**Quirk.** Safari (26) **never** dispatches `chrome.action.onClicked` — nor `chrome.commands.onCommand` — to a converted background. A common extension pattern is a **popup-less toolbar button** whose `onClicked` handler toggles in-page UI (a sidebar/overlay), typically by `tabs.sendMessage(tab, {type:"…"})` to a content script that flips the UI.
+**Quirk.** Safari (26) **never** dispatches `chrome.action.onClicked`, nor `chrome.commands.onCommand`, to a converted background. A common extension pattern is a **popup-less toolbar button** whose `onClicked` handler toggles in-page UI (a sidebar/overlay), typically by `tabs.sendMessage(tab, {type:"…"})` to a content script that flips the UI.
 
-**Symptom.** The toolbar button is completely dead in Safari — clicking it does nothing, because the event that drives it is never delivered.
+**Symptom.** The toolbar button is completely dead in Safari, clicking it does nothing, because the event that drives it is never delivered.
 
 **Handling.** viaduct wires one of **two paths, in strict priority order.** Both start from the same heuristic (`backgroundRegistersActionOnClicked`: the background source references `onClicked` alongside `action`/`browserAction`) and both must run **before** the SW→page conversion so the background scripts are still on the manifest for static scanning.
 
-#### Path 1 — In-page hotkey (popover-free, **preferred**)
+#### Path 1, In-page hotkey (popover-free, **preferred**)
 
-The actual toggle lives in the content script's `runtime.onMessage` listener, so viaduct reproduces the toggle *entirely in the page*, with **no toolbar popup and no popover** (Safari's popover, see A6, is un-closable — avoiding it is the whole point).
+The actual toggle lives in the content script's `runtime.onMessage` listener, so viaduct reproduces the toggle *entirely in the page*, with **no toolbar popup and no popover** (Safari's popover, see A6, is un-closable, avoiding it is the whole point).
 
 - The compat shim loads before the bundle's content script and **captures** the content script's `runtime.onMessage` listeners into `self.__viaductMsgListeners`.
-- `extractActionMessage` **statically reads** the message literal the background's `onClicked` handler sends to the tab — it searches a 600-char window after the `onClicked` registration for `sendMessage(tab, {…})` and lifts the `{…}` object (e.g. `{type:"TOGGLE_SHELL"}`). Only single-level brace literals qualify; a dynamic/computed message fails and falls through to Path 2.
-- `wireActionHotkey` generates a content script that, on a keyboard shortcut, replays that captured message directly to the captured listeners — reproducing the onClicked toggle.
-- **Shortcut selection:** it reuses a declared `commands` key when the binding is unambiguous — `_execute_action`, or a lone declared command. This is safe precisely *because* Safari never fires `commands.onCommand`, so that key was otherwise dead; viaduct then **deletes that now-inert command** so Safari doesn't reserve the combo. With several ambiguous commands it doesn't guess and falls back to **`Ctrl+Shift+Y`**.
+- `extractActionMessage` **statically reads** the message literal the background's `onClicked` handler sends to the tab, it searches a 600-char window after the `onClicked` registration for `sendMessage(tab, {…})` and lifts the `{…}` object (e.g. `{type:"TOGGLE_SHELL"}`). Only single-level brace literals qualify; a dynamic/computed message fails and falls through to Path 2.
+- `wireActionHotkey` generates a content script that, on a keyboard shortcut, replays that captured message directly to the captured listeners, reproducing the onClicked toggle.
+- **Shortcut selection:** it reuses a declared `commands` key when the binding is unambiguous, `_execute_action`, or a lone declared command. This is safe precisely *because* Safari never fires `commands.onCommand`, so that key was otherwise dead; viaduct then **deletes that now-inert command** so Safari doesn't reserve the combo. With several ambiguous commands it doesn't guess and falls back to **`Ctrl+Shift+Y`**.
 - **Requirements:** the message must be statically determinable **and** the extension must have content scripts. When wired, the toolbar button is intentionally left inert.
 
-**Source.** `src/runtime/shim.ts` (`wireActionHotkey`, `extractActionMessage`, `backgroundRegistersActionOnClicked`, `parseCombo`), shim capture in `src/runtime/safari-compat-shim.js` — `e9ba1e3`.
+**Source.** `src/runtime/shim.ts` (`wireActionHotkey`, `extractActionMessage`, `backgroundRegistersActionOnClicked`, `parseCombo`), shim capture in `src/runtime/safari-compat-shim.js`, `e9ba1e3`.
 
-#### Path 2 — Synthetic transparent popup (fallback)
+#### Path 2, Synthetic transparent popup (fallback)
 
 Used **only** when the hotkey can't be wired (dynamic message, or no content scripts).
 
-- viaduct adds a tiny **transparent** `default_popup` (`ACTION_BRIDGE_HTML`) — transparent so the popover shows no fill, though Safari still draws its own gray chrome at a minimum size.
-- On open, the popup script calls **`chrome.runtime.getBackgroundPage()`**. This is the crucial detail: `getBackgroundPage()` is the **only** thing that wakes a suspended Safari background — **`runtime.sendMessage` does NOT wake it**, so it can't be used here. `getBackgroundPage()` both wakes the background and returns the one canonical background page.
+- viaduct adds a tiny **transparent** `default_popup` (`ACTION_BRIDGE_HTML`), transparent so the popover shows no fill, though Safari still draws its own gray chrome at a minimum size.
+- On open, the popup script calls **`chrome.runtime.getBackgroundPage()`**. This is the crucial detail: `getBackgroundPage()` is the **only** thing that wakes a suspended Safari background, **`runtime.sendMessage` does NOT wake it**, so it can't be used here. `getBackgroundPage()` both wakes the background and returns the one canonical background page.
 - The popup then calls `__viaductFireClick(id)` on that page, which **replays the real `onClicked` listeners in the background realm** (so their `tabs.sendMessage` correctly reaches the content script). The call is **deduped on the id** so retries (which cover wake latency, up to 80 tries × 100 ms) fire exactly one toggle.
-- **Safari limitation:** a toolbar popup **always** draws a popover that script cannot close — `window.close()` / `blur()` / refocus are all ignored. So this path shows a brief popover that dismisses on the next interaction. This is exactly why Path 1 is preferred.
+- **Safari limitation:** a toolbar popup **always** draws a popover that script cannot close, `window.close()` / `blur()` / refocus are all ignored. So this path shows a brief popover that dismisses on the next interaction. This is exactly why Path 1 is preferred.
 
-**Source.** `src/runtime/shim.ts` (`wireActionClickBridge`, `actionSlot`), background replay in `src/runtime/safari-compat-shim.js` (`__viaductFireClick` / `__viaductOnClicked`) — `e9ba1e3`.
+**Source.** `src/runtime/shim.ts` (`wireActionClickBridge`, `actionSlot`), background replay in `src/runtime/safari-compat-shim.js` (`__viaductFireClick` / `__viaductOnClicked`), `e9ba1e3`.
 
 > **Wiring order** (`src/convert.ts`): `wireActionHotkey` is attempted first; only on `null` does `wireActionClickBridge` run; then `convertServiceWorkerToBackgroundPage`.
 
@@ -104,11 +104,11 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 
 **Handling.** Layered:
 - The analyzer **flags** hardcoded `chrome-extension://<id>/` URLs and suggests `chrome.runtime.getURL()`.
-- `rewriteChromeSchemeLiterals` rewrites the bare `chrome-extension:` **scheme literal** used in self-page classification (sender-URL prefix checks, internal-protocol tables) to the Safari scheme — but skips `chrome-extension://${id}/…` forms, which could be an OAuth `redirect_uri` (`5a12186`).
+- `rewriteChromeSchemeLiterals` rewrites the bare `chrome-extension:` **scheme literal** used in self-page classification (sender-URL prefix checks, internal-protocol tables) to the Safari scheme, but skips `chrome-extension://${id}/…` forms, which could be an OAuth `redirect_uri` (`5a12186`).
 - `rewriteSelfPageExtensionUrls` rewrites a **whole-URL self-page navigation** (`tabs.create`/`window.open` of `chrome-extension://<id>/page.html`) to `runtime.getURL()`, so it doesn't open a dead tab (`02c4007`).
-- **Concrete-host** `chrome-extension://` URLs (pointing at a real other host, not self) are kept **intact** — they're not the extension's own pages (`1b7b6f5`).
+- **Concrete-host** `chrome-extension://` URLs (pointing at a real other host, not self) are kept **intact**: they're not the extension's own pages (`1b7b6f5`).
 
-**Source.** `src/convert.ts` (`rewriteChromeSchemeLiterals`, `rewriteSelfPageExtensionUrls`), `src/input/stage.ts`, analyzer in `src/manifest/manifest.ts` — `1b7b6f5`, `02c4007`, `5a12186`.
+**Source.** `src/convert.ts` (`rewriteChromeSchemeLiterals`, `rewriteSelfPageExtensionUrls`), `src/input/stage.ts`, analyzer in `src/manifest/manifest.ts`, `1b7b6f5`, `02c4007`, `5a12186`.
 
 ### B2. `chrome.runtime.id` differs → port routing breaks
 
@@ -122,13 +122,13 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 - `senderWithFixedUrl` / `lowerHost` **lowercase** the `scheme://authority` prefix of `sender.url` so host comparisons against `runtime.id` match (Safari's host casing differs), leaving the case-sensitive path untouched (`e90a45f`).
 - `?tabId` query strings are **stripped** from the popup's `sender.url` so a matcher with a trailing anchor still matches (`49c41cb`).
 
-**Source.** `src/convert.ts` (`rewriteRuntimeIdUrlMatchers`), `src/runtime/safari-compat-shim.js` (`lowerHost`, `senderWithFixedUrl`) — `362feb9`, `e90a45f`, `cc611a3`, `49c41cb`, `26605b7`.
+**Source.** `src/convert.ts` (`rewriteRuntimeIdUrlMatchers`), `src/runtime/safari-compat-shim.js` (`lowerHost`, `senderWithFixedUrl`), `362feb9`, `e90a45f`, `cc611a3`, `49c41cb`, `26605b7`.
 
 ### B3. `use_dynamic_url` on web-accessible resources
 
 **Quirk.** Safari doesn't implement `web_accessible_resources.use_dynamic_url` (Chrome-only per-session URL rotation). An entry left with `use_dynamic_url: true` is **unservable** in Safari.
 
-**Symptom.** `chrome.runtime.getURL()` for that resource hands back a URL that **404s** — a content script's injected CSS, an `<img>`/`<link>`/iframe `src` silently fails. A common cause of an in-page panel/sidebar that toggles but never appears.
+**Symptom.** `chrome.runtime.getURL()` for that resource hands back a URL that **404s**: a content script's injected CSS, an `<img>`/`<link>`/iframe `src` silently fails. A common cause of an in-page panel/sidebar that toggles but never appears.
 
 **Handling.** `transformManifest` clears the flag (`use_dynamic_url: false`) on every object entry so the resource resolves at its stable static extension URL. Chrome treats absent/false as the default, so it's a no-op there.
 
@@ -140,15 +140,15 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 
 **Quirk (shared).** Safari lacks or only partially implements many `chrome.*` namespaces. In an MV3 module world, a single `undefined.method()` at module-eval **throws and blanks the page**.
 
-**Symptom (shared).** Without a shim, the popup/options/background page dies at load. With one, the page loads but the underlying feature may still be dead — the analyzer reports each with a remediation. See [[Runtime Shim]] and [[Analyzer]]; the full per-API table lives in `src/manifest/compat-data.ts`.
+**Symptom (shared).** Without a shim, the popup/options/background page dies at load. With one, the page loads but the underlying feature may still be dead, the analyzer reports each with a remediation. See [[Runtime Shim]] and [[Analyzer]]; the full per-API table lives in `src/manifest/compat-data.ts`.
 
 **Handling (by API):**
 
 | Namespace | What viaduct does |
 |---|---|
-| `storage.sync` | Routed to `storage.local` — Safari has no iCloud sync, so data persists but does **not** sync across devices. Per-area `sync.onChanged` is synthesized as a filtered relay of the global `storage.onChanged` to match Chrome's area-scoped, single-arg event. |
-| `sidePanel` | Stubbed/emulated — opens via the action popover (Safari 17.4+), tab fallback on older; opens the page the extension actually configured (`side_panel.default_path` or a `setOptions({path})` call), not a hardcoded guess. |
-| `identity` | Stubbed so calls **reject** instead of throwing (real OAuth still can't complete — see [[OAuth Bridge]]). |
+| `storage.sync` | Routed to `storage.local`, Safari has no iCloud sync, so data persists but does **not** sync across devices. Per-area `sync.onChanged` is synthesized as a filtered relay of the global `storage.onChanged` to match Chrome's area-scoped, single-arg event. |
+| `sidePanel` | Stubbed/emulated, opens via the action popover (Safari 17.4+), tab fallback on older; opens the page the extension actually configured (`side_panel.default_path` or a `setOptions({path})` call), not a hardcoded guess. |
+| `identity` | Stubbed so calls **reject** instead of throwing (real OAuth still can't complete, see [[OAuth Bridge]]). |
 | `notifications` | Backed by the Web Notification API (Safari keeps the permission). |
 | `tabGroups` | Emulated in memory (no tab-bar coloring). |
 | `debugger` | Emulated by the CDP shim (a Page/Target/Input/DOM/Runtime/Accessibility subset over Safari tabs + scripting; Network/Fetch + trusted input unavailable). |
@@ -156,7 +156,7 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 | `i18n.detectLanguage` | Missing engine in Safari → shim returns **`'und'`** instead of throwing (backfilled without clobbering Safari's native `getMessage`). |
 | `commands.getAll` | Rebuilt from the manifest so an extension's own shortcut UI is populated (Safari's native surface differs). |
 
-**Source.** `src/manifest/compat-data.ts` (`UNSUPPORTED_PERMISSIONS`, `SHIMMED_PERMISSIONS`, `UNSUPPORTED_APIS`), `src/runtime/safari-compat-shim.js` — `530a7ed`, `1232fff`, `1f3af6f`, `a69e926`.
+**Source.** `src/manifest/compat-data.ts` (`UNSUPPORTED_PERMISSIONS`, `SHIMMED_PERMISSIONS`, `UNSUPPORTED_APIS`), `src/runtime/safari-compat-shim.js`, `530a7ed`, `1232fff`, `1f3af6f`, `a69e926`.
 
 ### C1. `chrome://extensions/shortcuts` doesn't exist in Safari
 
@@ -166,7 +166,7 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 
 **Handling.** The shim **swallows** a navigation to `chrome://extensions/shortcuts` (or `chrome://settings`) instead of opening a broken tab, and rebuilds `commands.getAll()` from the manifest so the extension's shortcut UI still populates. The analyzer warns when source hardcodes such a link.
 
-**Source.** `src/runtime/safari-compat-shim.js`, `src/analyze/analyze.ts` — `503e14f`, `e7d1653`.
+**Source.** `src/runtime/safari-compat-shim.js`, `src/analyze/analyze.ts`, `503e14f`, `e7d1653`.
 
 ---
 
@@ -176,15 +176,15 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 ### D1. `modifyHeaders` crashes the WebKit rule loader
 
-**Quirk.** A `declarativeNetRequest` ruleset containing a **`modifyHeaders`** action crashes the *whole browser* — reading the rule back from its SQLite store null-derefs in `WebExtensionContext::loadDeclarativeNetRequestRules → getRulesWithRuleIDs` (EXC_BAD_ACCESS).
+**Quirk.** A `declarativeNetRequest` ruleset containing a **`modifyHeaders`** action crashes the *whole browser*, reading the rule back from its SQLite store null-derefs in `WebExtensionContext::loadDeclarativeNetRequestRules → getRulesWithRuleIDs` (EXC_BAD_ACCESS).
 
 **Symptom.** Safari crashes when the extension's ruleset loads. Header-rewriting use cases (e.g. a CORS bypass) can't run at all.
 
 **Handling.** viaduct strips `modifyHeaders` rules from **both** paths: static `rule_resources` files are filtered on disk by `applyDnr` (they never pass through the shim), and the runtime shim strips them from dynamic `updateSessionRules`/`updateDynamicRules` calls. `block`/`redirect`/`allow`/`upgradeScheme` rules pass through untouched. A note is emitted.
 
-**Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js` — `55d8b0e`, README "Limitations".
+**Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, README "Limitations".
 
-### D2. `regexFilter` — limited regex subset silently dropped
+### D2. `regexFilter`, limited regex subset silently dropped
 
 **Quirk.** Safari supports only a limited regex subset for DNR `regexFilter` and **silently drops** any rule it can't compile.
 
@@ -192,7 +192,7 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Handling.** `applyDnr` counts `regexFilter` rules and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing.
 
-**Source.** `src/manifest/dnr.ts` (`applyDnr`) — `55d8b0e`, `78976ab`.
+**Source.** `src/manifest/dnr.ts` (`applyDnr`), `55d8b0e`, `78976ab`.
 
 ### D3. Enabled rule count over Safari's limit
 
@@ -202,7 +202,7 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Handling.** `applyDnr` sums enabled static rules and **warns** past the guideline so the author can split/trim rather than ship a half-applied ruleset. The overflow itself is left to Safari to ignore.
 
-**Source.** `src/manifest/dnr.ts` (`SAFARI_STATIC_RULE_GUIDELINE`, `applyDnr`) — `55d8b0e`.
+**Source.** `src/manifest/dnr.ts` (`SAFARI_STATIC_RULE_GUIDELINE`, `applyDnr`), `55d8b0e`.
 
 ### D4. Blocking `webRequest` can't block in Safari
 
@@ -210,9 +210,9 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Symptom.** Ad/content blockers built on blocking `webRequest` (e.g. full uBlock Origin) **cannot block network requests** in Safari. The extension still installs and its cosmetic/element-hiding features still run.
 
-**Handling.** The analyzer detects this class of extension and reports it as an **`error`** (not silently). The remediation: convert the extension's `declarativeNetRequest` build instead — e.g. **uBlock Origin Lite** (uBOL) — because Safari honors DNR rulesets, so uBOL blocks for real once converted.
+**Handling.** The analyzer detects this class of extension and reports it as an **`error`** (not silently). The remediation: convert the extension's `declarativeNetRequest` build instead, e.g. **uBlock Origin Lite** (uBOL), because Safari honors DNR rulesets, so uBOL blocks for real once converted.
 
-**Source.** `src/analyze/analyze.ts` (blocking-webRequest flag), README "Limitations" — `dbe3442`, `644e97e`.
+**Source.** `src/analyze/analyze.ts` (blocking-webRequest flag), README "Limitations", `dbe3442`, `644e97e`.
 
 ### D5. Third-party extension origin → auth/CORS failures
 
@@ -220,9 +220,9 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Symptom.** Backend calls return 401; a CORS-bypass ruleset can't be shipped (it would need `modifyHeaders`, which crashes Safari per D1).
 
-**Handling.** viaduct routes blocked backend requests through an out-of-process **native-host proxy** (`SafariWebExtensionHandler`), which sets the Chrome `Origin` server-side. The shim's `gatherCookieHeader` sources the Cookie header from **`chrome.cookies.getAll({url})`** — which reads Safari's real cookie jar **including httpOnly cookies** (works from popup/bg, both of which hold the `cookies` permission) — and carries it through the proxy message, falling back to `document.cookie` only when the cookies API is unavailable. Requires the `nativeMessaging` permission; the analyzer notes when it's absent.
+**Handling.** viaduct routes blocked backend requests through an out-of-process **native-host proxy** (`SafariWebExtensionHandler`), which sets the Chrome `Origin` server-side. The shim's `gatherCookieHeader` sources the Cookie header from **`chrome.cookies.getAll({url})`**: which reads Safari's real cookie jar **including httpOnly cookies** (works from popup/bg, both of which hold the `cookies` permission), and carries it through the proxy message, falling back to `document.cookie` only when the cookies API is unavailable. Requires the `nativeMessaging` permission; the analyzer notes when it's absent.
 
-**Source.** `src/runtime/safari-compat-shim.js` (`gatherCookieHeader`, `proxyFetch`, `headersToObj`), `src/manifest/dnr.ts` (`needsAnthropicCorsBypass`), `src/runtime/oauth-bridge.ts` — `6071347`.
+**Source.** `src/runtime/safari-compat-shim.js` (`gatherCookieHeader`, `proxyFetch`, `headersToObj`), `src/manifest/dnr.ts` (`needsAnthropicCorsBypass`), `src/runtime/oauth-bridge.ts`, `6071347`.
 
 ---
 
@@ -232,33 +232,33 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 
 ### E1. `world: "MAIN"` and page-world script injection
 
-**Quirk.** `content_scripts` with `world: "MAIN"` are only supported on **Safari 18.4+**. Separately, Chrome exempts web-accessible-resource scripts from the page's CSP, but **Safari does not** — so a content script that stages a page-world script via `<el>.src = runtime.getURL("x.js")` has that `<script src="safari-web-extension://…">` refused by a strict page CSP (e.g. YouTube's `script-src`), and the page-world code never runs.
+**Quirk.** `content_scripts` with `world: "MAIN"` are only supported on **Safari 18.4+**. Separately, Chrome exempts web-accessible-resource scripts from the page's CSP, but **Safari does not**: so a content script that stages a page-world script via `<el>.src = runtime.getURL("x.js")` has that `<script src="safari-web-extension://…">` refused by a strict page CSP (e.g. YouTube's `script-src`), and the page-world code never runs.
 
 **Symptom.** The extension works in Chrome but its MAIN-world logic silently dies in Safari (live: Jump Cutter's MediaSource-clone bridge → no audio analysis → playback stuck at silence speed).
 
-**Handling.** The analyzer **flags** `world: "MAIN"` usage (Safari 18.4+ only). `wirePageWorldMainInjection` scans **all** bundled scripts (not just declared content scripts — the injector is often registered dynamically from background code) for the `.src = <ns>.runtime.getURL("…js")` pattern and **re-declares each target as a `world:"MAIN"` content script**, which Safari runs with extension privilege, CSP-exempt — reproducing Chrome's behavior. It mirrors the extension's own content-script match patterns/frame options so the MAIN-world twin runs exactly where the isolated injector would, never broader. On older Safari the entry is ignored (no regression); the extension's own now-redundant `<script>` injection is left in place (it fails the CSP harmlessly).
+**Handling.** The analyzer **flags** `world: "MAIN"` usage (Safari 18.4+ only). `wirePageWorldMainInjection` scans **all** bundled scripts (not just declared content scripts, the injector is often registered dynamically from background code) for the `.src = <ns>.runtime.getURL("…js")` pattern and **re-declares each target as a `world:"MAIN"` content script**, which Safari runs with extension privilege, CSP-exempt, reproducing Chrome's behavior. It mirrors the extension's own content-script match patterns/frame options so the MAIN-world twin runs exactly where the isolated injector would, never broader. On older Safari the entry is ignored (no regression); the extension's own now-redundant `<script>` injection is left in place (it fails the CSP harmlessly).
 
-**Source.** `src/runtime/shim.ts` (`wirePageWorldMainInjection`, `PAGE_WORLD_INJECT_RE`), analyzer in `src/manifest/manifest.ts` — `d35e3ad`.
+**Source.** `src/runtime/shim.ts` (`wirePageWorldMainInjection`, `PAGE_WORLD_INJECT_RE`), analyzer in `src/manifest/manifest.ts`, `d35e3ad`.
 
 ### E2. `cookies.onChanged` fires with a null event
 
 **Quirk.** Safari's native `chrome.cookies.onChanged` fires with a **NULL** `changeInfo`.
 
-**Symptom.** A listener that destructures `const { cookie } = changeInfo` throws — and an **unhandled throw in the background page kills the whole background** (Grammarly: `bg.unhandledException` → the popup's calls to the bg all time out → *"All initialization attempts failed"*). The inert stub can't help because Safari *does* expose the (broken) event, so the stub is skipped.
+**Symptom.** A listener that destructures `const { cookie } = changeInfo` throws, and an **unhandled throw in the background page kills the whole background** (Grammarly: `bg.unhandledException` → the popup's calls to the bg all time out → *"All initialization attempts failed"*). The inert stub can't help because Safari *does* expose the (broken) event, so the stub is skipped.
 
 **Handling.** The shim wraps `cookies.onChanged.addListener` (via `installOverride`, since `addListener` is non-writable on Safari and a plain assignment would silently fail) to **swallow null/undefined events** before they reach the listener.
 
-**Source.** `src/runtime/safari-compat-shim.js` (the `cookies.onChanged` guard) — `8952cd5`.
+**Source.** `src/runtime/safari-compat-shim.js` (the `cookies.onChanged` guard), `8952cd5`.
 
 ### E3. `location.ancestorOrigins` reads
 
-**Quirk.** Safari extension pages are top-level, so `location.ancestorOrigins` is an **empty but present** `DOMStringList` — `ancestorOrigins?.[0]` is `undefined`.
+**Quirk.** Safari extension pages are top-level, so `location.ancestorOrigins` is an **empty but present** `DOMStringList`, `ancestorOrigins?.[0]` is `undefined`.
 
 **Symptom.** A trailing string method on that `undefined` throws at module load, leaving a blank popup (Salesforce Inspector Reloaded).
 
 **Handling.** `guardAncestorOriginsAccess` guards the `[0]` read in staged source so the call sees `""`.
 
-**Source.** `src/convert.ts` (`guardAncestorOriginsAccess`), `src/input/stage.ts` — `02c4007`.
+**Source.** `src/convert.ts` (`guardAncestorOriginsAccess`), `src/input/stage.ts`, `02c4007`.
 
 ---
 
@@ -268,23 +268,23 @@ See [[Runtime Shim]] for the injected sizing/theme/download logic.
 
 ### F1. Blob/data downloads
 
-**Quirk.** WebKit **ignores the `<a download>` attribute** for `blob:`/`data:` URLs in an extension page — every anchor/iframe/`tabs.create` method just navigates or no-ops. The only thing that saves the bytes is a **top-level navigation** to the URL, which hands off to WebKit's downloader; and WebKit derives the file's **extension from the blob's MIME type** (the base name can't be set from JS for a blob in an extension page — only the multi-step share sheet can).
+**Quirk.** WebKit **ignores the `<a download>` attribute** for `blob:`/`data:` URLs in an extension page, every anchor/iframe/`tabs.create` method just navigates or no-ops. The only thing that saves the bytes is a **top-level navigation** to the URL, which hands off to WebKit's downloader; and WebKit derives the file's **extension from the blob's MIME type** (the base name can't be set from JS for a blob in an extension page, only the multi-step share sheet can).
 
 **Symptom.** Chrome's one-click "download this file" produces nothing, or a file with no/wrong extension, in Safari.
 
 **Handling.** `forceBlobDownload` reproduces one-click download: with no usable filename extension it opens the original URL synchronously; with a known extension it **refetches and re-types the blob** to the MIME that matches the intended filename's extension (via `c2sMimeForName`) so WebKit appends the right suffix, then opens that. The `chrome.downloads` wrapper defers the popover's close ~350 ms so the async open lands in time. On any fetch error it falls back to the plain open so a download still happens. Never both paths (a double open = double download).
 
-**Source.** `src/runtime/safari-compat-shim.js` (`forceBlobDownload`, `c2sMimeForName`, the `chrome.downloads` wrapper) — `7acf2ca`, `bfa7903`, `6c2396d`.
+**Source.** `src/runtime/safari-compat-shim.js` (`forceBlobDownload`, `c2sMimeForName`, the `chrome.downloads` wrapper), `7acf2ca`, `bfa7903`, `6c2396d`.
 
 ### F2. Dark-mode / color-scheme page injection
 
 **Quirk.** Chrome renders extension pages **light** regardless of the OS theme; **Safari honors the OS dark mode**. A page that relied on Chrome's white default (never setting its own body `background`/`color`) gets a dark default text color over Safari's dark window.
 
-**Symptom.** White-on-white or invisible content — light-only pages go unreadable in Safari dark mode (live: "Chrome extension source viewer" file list invisible; crxviewer source pane). `color-scheme:light` alone isn't enough: Safari sets the scheme but leaves the canvas transparent and the default text light.
+**Symptom.** White-on-white or invisible content, light-only pages go unreadable in Safari dark mode (live: "Chrome extension source viewer" file list invisible; crxviewer source pane). `color-scheme:light` alone isn't enough: Safari sets the scheme but leaves the canvas transparent and the default text light.
 
-**Handling.** `injectShimIntoHtmlPages` detects theme-aware pages (`pageHandlesDarkMode`: any `prefers-color-scheme` / `color-scheme:` in the HTML **or** a same-dir linked stylesheet, or a `<meta name="color-scheme">`) and **leaves them untouched**. Every other (light-only) page gets a **floor** style — `:root{color-scheme:light}` plus `html,body{background:#fff;color:#000}` **without `!important`** — replicating Chrome's UA default so any explicit color the page's own CSS sets still wins.
+**Handling.** `injectShimIntoHtmlPages` detects theme-aware pages (`pageHandlesDarkMode`: any `prefers-color-scheme` / `color-scheme:` in the HTML **or** a same-dir linked stylesheet, or a `<meta name="color-scheme">`) and **leaves them untouched**. Every other (light-only) page gets a **floor** style, `:root{color-scheme:light}` plus `html,body{background:#fff;color:#000}` **without `!important`**: replicating Chrome's UA default so any explicit color the page's own CSS sets still wins.
 
-**Source.** `src/runtime/shim.ts` (`injectShimIntoHtmlPages`, `pageHandlesDarkMode`, `COLOR_SCHEME_MARKER`) — `7acf2ca`.
+**Source.** `src/runtime/shim.ts` (`injectShimIntoHtmlPages`, `pageHandlesDarkMode`, `COLOR_SCHEME_MARKER`), `7acf2ca`.
 
 ### F3. Side-panel-as-popup collapses to a tiny window
 
@@ -292,9 +292,9 @@ See [[Runtime Shim]] for the injected sizing/theme/download logic.
 
 **Symptom.** The popup opens as a cramped little box instead of the intended panel.
 
-**Handling.** `injectPopupSizing` injects a sizing style so the popup opens at usable dimensions. Critically it's a **floor only** (auto-sizes to fit content, never overrides the app's own explicit size — `fb05734`), and side-panel popups additionally get an **explicit height** so a `100%` layout fills (`bf77318`). Earlier iterations moved from a fixed box to fit-content that survives app CSS (`0601904`).
+**Handling.** `injectPopupSizing` injects a sizing style so the popup opens at usable dimensions. Critically it's a **floor only** (auto-sizes to fit content, never overrides the app's own explicit size, `fb05734`), and side-panel popups additionally get an **explicit height** so a `100%` layout fills (`bf77318`). Earlier iterations moved from a fixed box to fit-content that survives app CSS (`0601904`).
 
-**Source.** `src/runtime/shim.ts` (`injectPopupSizing`) — `0601904`, `fb05734`, `bf77318` (and `b33698a` for full-page sizing).
+**Source.** `src/runtime/shim.ts` (`injectPopupSizing`), `0601904`, `fb05734`, `bf77318` (and `b33698a` for full-page sizing).
 
 ### F4. `contextMenus` `ftp://` patterns
 
@@ -302,9 +302,9 @@ See [[Runtime Shim]] for the injected sizing/theme/download logic.
 
 **Symptom.** A `contextMenus.create` with an `ftp://` `documentUrlPatterns`/`targetUrlPatterns` entry fails.
 
-**Handling.** viaduct **strips `ftp://` patterns** from `contextMenus` patterns for Safari. (`chrome.contextMenus` itself works natively on macOS Safari but is absent on iOS — the analyzer notes that separately.)
+**Handling.** viaduct **strips `ftp://` patterns** from `contextMenus` patterns for Safari. (`chrome.contextMenus` itself works natively on macOS Safari but is absent on iOS, the analyzer notes that separately.)
 
-**Source.** `src/runtime/safari-compat-shim.js` (contextMenus pattern handling), `src/manifest/compat-data.ts` — `4a5cae9`.
+**Source.** `src/runtime/safari-compat-shim.js` (contextMenus pattern handling), `src/manifest/compat-data.ts`, `4a5cae9`.
 
 ---
 
@@ -320,25 +320,25 @@ The MV3→background-page conversion (A1) has to reproduce the service-worker en
 
 **Handling.** `hoistImportScripts`/`neutralizeImportScripts` resolve each `importScripts` target and emit it as a **classic `<script>` in `background.html` before the SW module** (the imported files are self-contained IIFEs that just need global scope first), then **neutralize** the calls in the SW to `void 0` so the now-undefined global is never invoked. Done depth-first (a hoisted file may itself call `importScripts`), balanced-paren aware (so `importScripts(o.p+o.u(t))` is replaced whole, not truncated at the first `)`), and receiver-aware (`self.importScripts(...)`, aliased globals). CSP-safe and generic.
 
-**Source.** `src/runtime/shim.ts` (`hoistImportScripts`, `neutralizeImportScripts`, `convertServiceWorkerToBackgroundPage`) — `fc49074`, `e8830e0`.
+**Source.** `src/runtime/shim.ts` (`hoistImportScripts`, `neutralizeImportScripts`, `convertServiceWorkerToBackgroundPage`), `fc49074`, `e8830e0`.
 
 ### G2. Webpack chunk pre-registration & subdir SW polyfill path
 
-**Quirk.** A **dynamic-arg** `importScripts` (webpack worker builds: `importScripts(r.p+r.u(id))`) can't be hoisted — after neutralization the async chunks would never load and the bundle dies (MetaMask). Separately, a SW living in a subdirectory needs its injected polyfill/shim resolved from the right path.
+**Quirk.** A **dynamic-arg** `importScripts` (webpack worker builds: `importScripts(r.p+r.u(id))`) can't be hoisted, after neutralization the async chunks would never load and the bundle dies (MetaMask). Separately, a SW living in a subdirectory needs its injected polyfill/shim resolved from the right path.
 
 **Symptom.** The bundle boots but breaks the moment it needs a lazily-loaded chunk; or the polyfill/shim 404s for a subdir SW.
 
-**Handling.** When hoisting sees a dynamic `importScripts`, `collectWebpackChunks` finds every pure chunk-push file for the SW's own `webpackChunk*` global and **pre-registers** them as `<script defer>` tags **after** the SW module. Deferred classic + module scripts share one in-order queue, so each chunk pushes through the runtime's wrapped `webpackChunk.push` and marks itself loaded before the SW's install handler asks for it — the neutralized `importScripts` is never reached. Only 2-element pushes (`[chunkIds, modules]`) qualify (a 3rd element is a webpack startup callback that would boot a foreign entry point). The polyfill import path is fixed for subdir SWs.
+**Handling.** When hoisting sees a dynamic `importScripts`, `collectWebpackChunks` finds every pure chunk-push file for the SW's own `webpackChunk*` global and **pre-registers** them as `<script defer>` tags **after** the SW module. Deferred classic + module scripts share one in-order queue, so each chunk pushes through the runtime's wrapped `webpackChunk.push` and marks itself loaded before the SW's install handler asks for it, the neutralized `importScripts` is never reached. Only 2-element pushes (`[chunkIds, modules]`) qualify (a 3rd element is a webpack startup callback that would boot a foreign entry point). The polyfill import path is fixed for subdir SWs.
 
-**Source.** `src/runtime/shim.ts` (`collectWebpackChunks`, `CHUNK_PREFIX_RE`/`CHUNK_SUFFIX_RE`, `convertServiceWorkerToBackgroundPage`) — `b33698a`.
+**Source.** `src/runtime/shim.ts` (`collectWebpackChunks`, `CHUNK_PREFIX_RE`/`CHUNK_SUFFIX_RE`, `convertServiceWorkerToBackgroundPage`), `b33698a`.
 
 ---
 
 ## See also
 
-- [[Manifest Transform]] — the manifest rewrite pass (A, B3, D1–D3, F4)
-- [[Runtime Shim]] — the injected `chrome.*` compatibility layer (A5, C, E2, F, G)
-- [[Analyzer]] — pre-conversion detection and reporting (B1, C, D4, E1)
-- [[OAuth Bridge]] — identity polyfill + native-host proxy (C `identity`, D5)
-- [[Build and Install]] — Xcode packaging, bundle-id verification, Safari registration
-- [[Limitations and FAQ]] — what conversion can't fix (D4, D5, `identity` OAuth, `storage.sync`, native messaging)
+- [[Manifest Transform]], the manifest rewrite pass (A, B3, D1, D3, F4)
+- [[Runtime Shim]], the injected `chrome.*` compatibility layer (A5, C, E2, F, G)
+- [[Analyzer]], pre-conversion detection and reporting (B1, C, D4, E1)
+- [[OAuth Bridge]], identity polyfill + native-host proxy (C `identity`, D5)
+- [[Build and Install]], Xcode packaging, bundle-id verification, Safari registration
+- [[Limitations and FAQ]], what conversion can't fix (D4, D5, `identity` OAuth, `storage.sync`, native messaging)

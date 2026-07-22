@@ -27,13 +27,13 @@ Packaging needs a **full Xcode install, not just the Command Line Tools**. Both 
 
 ## Packaging
 
-`runPackager()` (`packager.ts`) shells out to Apple's packager with a fixed argument set — `--swift --no-open --no-prompt --force` — and threads the caller's staged dir, output dir, app name, and bundle id through. Platform selection maps the `Platforms` type to packager flags:
+`runPackager()` (`packager.ts`) shells out to Apple's packager with a fixed argument set, `--swift --no-open --no-prompt --force`, and threads the caller's staged dir, output dir, app name, and bundle id through. Platform selection maps the `Platforms` type to packager flags:
 
 | `opts.platforms` | Flag |
 |------------------|------|
 | `macos` | `--macos-only` |
 | `ios` | `--ios-only` |
-| `all` | *(neither flag — packager emits both)* |
+| `all` | *(neither flag, packager emits both)* |
 
 The packager writes a host app target plus a Safari-extension `.appex` target into a generated `.xcodeproj`. Because a reused output dir can hold a stale project from a prior run (and `readdir` order is not guaranteed), `runPackager` prefers the project whose basename is exactly `<appName>.xcodeproj` before falling back to whatever it finds.
 
@@ -43,17 +43,17 @@ The packager writes a host app target plus a Safari-extension `.appex` target in
 
 ## Bundle-identifier patching
 
-`patchProjectBundleIds()` (`packager.ts`) forces every `PRODUCT_BUNDLE_IDENTIFIER` in the generated `project.pbxproj` to the intended value: app targets get `bundleId`, extension targets get `bundleId.Extension`. The two rewrites avoid a collision where both targets end up with the same id — the appex regex is written so a user bundle id that itself ends in `.Extension` isn't rewritten into the appex id on a re-run, which would leave both targets identical (`b0c81a1`). The same pass grants `ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES` to every sandboxed target that lacks it, because `xcrun` only grants it to the app target — without it the appex's `URLSession` can't resolve any host and the native proxy dies.
+`patchProjectBundleIds()` (`packager.ts`) forces every `PRODUCT_BUNDLE_IDENTIFIER` in the generated `project.pbxproj` to the intended value: app targets get `bundleId`, extension targets get `bundleId.Extension`. The two rewrites avoid a collision where both targets end up with the same id, the appex regex is written so a user bundle id that itself ends in `.Extension` isn't rewritten into the appex id on a re-run, which would leave both targets identical (`b0c81a1`). The same pass grants `ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES` to every sandboxed target that lacks it, because `xcrun` only grants it to the app target, without it the appex's `URLSession` can't resolve any host and the native proxy dies.
 
 The default id comes from `defaultBundleId(appName)` → `com.viaduct.<slug>`. The slug strips non-alphanumerics and drops leading digits (a `CFBundleIdentifier` segment starting with a digit is rejected by parts of Apple's toolchain). When nothing usable survives (all-symbol, emoji-only, or non-Latin names) it derives a stable per-name suffix from a SHA-1 of the original name, so two distinct such names never collapse to the same id and shadow each other in LaunchServices. Covered by `test/derive-app-name.test.js` and `test: cover defaultBundleId, the Safari-registration bundle-id path` (`6080770`).
 
-The app name itself is sanitized upstream by `deriveAppName(rawName)`, which **whitelists** letters (any script), digits, `-`, and `_` and drops everything else. The name becomes a directory, an `xcodebuild` scheme, and part of the bundle id, and is passed verbatim to `--app-name`, which writes it into the generated `.xcodeproj` XML — so a whitelist (not a blacklist) closes XML / scheme / make-variable injection via characters like `< > & " $ \` ( ) |` (`ba89cc7`).
+The app name itself is sanitized upstream by `deriveAppName(rawName)`, which **whitelists** letters (any script), digits, `-`, and `_` and drops everything else. The name becomes a directory, an `xcodebuild` scheme, and part of the bundle id, and is passed verbatim to `--app-name`, which writes it into the generated `.xcodeproj` XML, so a whitelist (not a blacklist) closes XML / scheme / make-variable injection via characters like `< > & " $ \` ( ) |` (`ba89cc7`).
 
 > ### ⚠️ The differentiator: verify the *compiled* `.appex`, not the project files
 >
 > Patching `project.pbxproj` is best-effort. The authoritative check is `verifyBuiltBundleId(appPath, bundleId)` (`packager.ts`), which reads the **built** `Info.plist` of both the app and the compiled `.appex` and confirms their `CFBundleIdentifier`s match intent (`e3e3007`).
 >
-> This is the check the previous generation lacked: it patched the project but never verified the compiled `.appex`, so Safari could end up registering the **packager-default id** for the wrong extension. `verifyBuiltBundleId` handles both bundle layouts — macOS nests everything under `Contents/`, iOS `.app`s are flat — resolving the `Info.plist` dir per-bundle so iOS builds don't spuriously fail (the old macOS-only `Contents/` paths returned `null` for every iOS app, which the caller treats as a fatal mismatch). If it returns `ok: false`, the build aborts rather than registering the wrong extension with Safari.
+> This is the check the previous generation lacked: it patched the project but never verified the compiled `.appex`, so Safari could end up registering the **packager-default id** for the wrong extension. `verifyBuiltBundleId` handles both bundle layouts, macOS nests everything under `Contents/`, iOS `.app`s are flat, resolving the `Info.plist` dir per-bundle so iOS builds don't spuriously fail (the old macOS-only `Contents/` paths returned `null` for every iOS app, which the caller treats as a fatal mismatch). If it returns `ok: false`, the build aborts rather than registering the wrong extension with Safari.
 
 Related build-config and iOS hardening: CORS-proxy + build-config hardening (`8255ebc`) and a batch of iOS-build / crash / codegen fixes from a multi-agent bug hunt (`eb71af6`).
 
@@ -63,32 +63,32 @@ Related build-config and iOS hardening: CORS-proxy + build-config hardening (`82
 
 Apple's packager generates a stub `SafariWebExtensionHandler.swift` that just echoes messages. `writeNativeHandler()` (`packager.ts`) rewrites its `beginRequest(with:)` to do two real jobs inside the sandboxed appex:
 
-1. **HTTP/CORS proxy** — for `__c2sProxy` messages it performs the request server-side (no browser CORS) and sets the Chrome-extension `Origin` header that Safari forbids JS/DNR from setting.
-2. **Native-messaging client** — for `__c2sNM` envelopes it frames the JSON over a loopback TCP connection to a broker running in the (unsandboxed) container app, since the sandbox forbids the appex from exec'ing the host (`05cc244`).
+1. **HTTP/CORS proxy**: for `__c2sProxy` messages it performs the request server-side (no browser CORS) and sets the Chrome-extension `Origin` header that Safari forbids JS/DNR from setting.
+2. **Native-messaging client**: for `__c2sNM` envelopes it frames the JSON over a loopback TCP connection to a broker running in the (unsandboxed) container app, since the sandbox forbids the appex from exec'ing the host (`05cc244`).
 
-The allowed hosts, Chrome origin, and broker token are baked into Swift `static let` literals. Every value is **whitelisted to characters valid in a hostname/origin/token** before it's spliced in (`allowHosts` → `[a-zA-Z0-9.\-:]`, origin → adds `/`, token → `[a-zA-Z0-9]`), so a malformed manifest can't break out of the Swift string literal (`dab04f1`). The broker side of this — the loopback server that actually launches the native host — is generated by `writeAppBroker()` into the container app, and `unsandboxAppTarget()` drops the app target's sandbox so it can exec the host binary. See [[Runtime Shim]] for how the browser-side shim talks to this proxy. Codegen is covered by `test/native-messaging-handler.test.js`.
+The allowed hosts, Chrome origin, and broker token are baked into Swift `static let` literals. Every value is **whitelisted to characters valid in a hostname/origin/token** before it's spliced in (`allowHosts` → `[a-zA-Z0-9.\-:]`, origin → adds `/`, token → `[a-zA-Z0-9]`), so a malformed manifest can't break out of the Swift string literal (`dab04f1`). The broker side of this, the loopback server that actually launches the native host, is generated by `writeAppBroker()` into the container app, and `unsandboxAppTarget()` drops the app target's sandbox so it can exec the host binary. See [[Runtime Shim]] for how the browser-side shim talks to this proxy. Codegen is covered by `test/native-messaging-handler.test.js`.
 
 ---
 
 ## Signing modes
 
-`buildXcodeProject(xcodeproj, appName, platforms, team?)` (`packager.ts`) picks the scheme, builds `Release` into a **throwaway DerivedData dir under `$TMPDIR`** (never the project tree — an iCloud-synced volume stamps the fresh `.appex` with file-provider xattrs that make `codesign` abort), and chooses one of two signing strategies based on whether a `team` is passed:
+`buildXcodeProject(xcodeproj, appName, platforms, team?)` (`packager.ts`) picks the scheme, builds `Release` into a **throwaway DerivedData dir under `$TMPDIR`** (never the project tree, an iCloud-synced volume stamps the fresh `.appex` with file-provider xattrs that make `codesign` abort), and chooses one of two signing strategies based on whether a `team` is passed:
 
 | | **Ad-hoc** (no `--team`) | **Team-signed** (`--team <id>` / auto) |
 |---|---|---|
 | `xcodebuild` flags | `CODE_SIGN_IDENTITY=-`, `CODE_SIGN_STYLE=Manual`, empty team/profile, `CODE_SIGNING_REQUIRED=NO` | `-allowProvisioningUpdates`, `CODE_SIGN_STYLE=Automatic`, `DEVELOPMENT_TEAM=<id>`, `CODE_SIGN_IDENTITY=Apple Development` |
 | Safari requirement | Needs **"Allow Unsigned Extensions"** toggle | Loads with **no** toggle |
-| Persistence across Safari restart | ✗ toggle **resets every Safari session** — must re-enable | ✓ **survives** restarts (`1a6ecef`) |
+| Persistence across Safari restart | ✗ toggle **resets every Safari session**: must re-enable | ✓ **survives** restarts (`1a6ecef`) |
 | Provisioning profile | none | Xcode creates/refreshes one (App Sandbox entitlement requires it) |
 | Typical expiry | n/a | Free personal team ≈ **7 days**; paid Developer Program ≈ **1 year** |
 
-Both modes sign **with** the App Sandbox entitlement (the targets set `ENABLE_APP_SANDBOX=YES`) — Safari refuses to register a web-extension appex that lacks it, so `CODE_SIGNING_ALLOWED=NO` is deliberately *not* used (it would silently strip the entitlement and the extension would never appear).
+Both modes sign **with** the App Sandbox entitlement (the targets set `ENABLE_APP_SANDBOX=YES`), Safari refuses to register a web-extension appex that lacks it, so `CODE_SIGNING_ALLOWED=NO` is deliberately *not* used (it would silently strip the entitlement and the extension would never appear).
 
-**Auto team detection.** With `--team auto` (or plain `--install`) the CLI calls `detectXcodeTeam()` (`packager.ts`), which reads `IDEProvisioningTeamByIdentifier` from `com.apple.dt.Xcode` defaults and returns the first exact 10-char team id it can parse — so you team-sign without ever knowing or typing the id. If no Apple account is signed into Xcode, it returns `null` and the build **falls back to ad-hoc**. See [[CLI Reference]] for `--team` / `--install`. Signing expiry gotchas are collected in [[Limitations and FAQ]].
+**Auto team detection.** With `--team auto` (or plain `--install`) the CLI calls `detectXcodeTeam()` (`packager.ts`), which reads `IDEProvisioningTeamByIdentifier` from `com.apple.dt.Xcode` defaults and returns the first exact 10-char team id it can parse, so you team-sign without ever knowing or typing the id. If no Apple account is signed into Xcode, it returns `null` and the build **falls back to ad-hoc**. See [[CLI Reference]] for `--team` / `--install`. Signing expiry gotchas are collected in [[Limitations and FAQ]].
 
-The build returns `{ builtApp, derivedDir }` with the app still sitting in DerivedData — the installer moves it in one hop (no copy onto the synced project tree) and then deletes `derivedDir`, keeping the signature/seal untouched.
+The build returns `{ builtApp, derivedDir }` with the app still sitting in DerivedData, the installer moves it in one hop (no copy onto the synced project tree) and then deletes `derivedDir`, keeping the signature/seal untouched.
 
-`setBuildVersion()` stamps a unique `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` on every target first, because the packager hardcodes `1.0 (1)` and Safari keys its cached copy of the resources on the short version — serving **stale JS** across reinstalls until the version is bumped.
+`setBuildVersion()` stamps a unique `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` on every target first, because the packager hardcodes `1.0 (1)` and Safari keys its cached copy of the resources on the short version, serving **stale JS** across reinstalls until the version is bumped.
 
 ---
 
@@ -96,11 +96,11 @@ The build returns `{ builtApp, derivedDir }` with the app still sitting in Deriv
 
 `installToSafari(opts)` (`installer.ts`) makes the extension persist:
 
-1. **Move, not copy**, the built app to the target dir (default `~/Applications`, overridable with `--install-dir`) via `moveBundle` — a same-volume rename is atomic and leaves no duplicate behind, and preserves the signature/seal (`bd3bbc7`). It does **not** re-sign: a plain `codesign --sign -` would strip the entitlements and Safari would stop registering the appex.
+1. **Move, not copy**, the built app to the target dir (default `~/Applications`, overridable with `--install-dir`) via `moveBundle`, a same-volume rename is atomic and leaves no duplicate behind, and preserves the signature/seal (`bd3bbc7`). It does **not** re-sign: a plain `codesign --sign -` would strip the entitlements and Safari would stop registering the appex.
 2. **Register with LaunchServices** via `lsregister -f <dest>`.
 3. **Ad-hoc only** (`!opts.signed && opts.safariRestart`): quit Safari, `defaults write com.apple.Safari AllowUnsignedAppExtensions -bool true`, then relaunch Safari. A team-signed build skips this whole dance because it loads without the toggle. `--no-safari-restart` also skips it (gentler mode).
 4. **Launch the host app once** (`open <dest>`) so Safari actually registers the appex.
-5. Confirm with `pluginkit` — `bundleRegistered()` matches the **appex** id (`<bundleId>.Extension`), not a bare substring, so it doesn't report success when only the app (not the extension) appears.
+5. Confirm with `pluginkit`, `bundleRegistered()` matches the **appex** id (`<bundleId>.Extension`), not a bare substring, so it doesn't report success when only the app (not the extension) appears.
 
 When the extension uses native messaging, `installBrokerAgent()` (`installer.ts`, called from `convert.ts`) writes a per-user LaunchAgent that keeps the container app alive via `open -g -W` (macOS auto-terminates the idle GUI app, which would kill the broker; launching the binary directly doesn't fire `applicationDidFinishLaunching`).
 
@@ -110,26 +110,26 @@ When the extension uses native messaging, `installBrokerAgent()` (`installer.ts`
 
 ## Verify
 
-`verifyInSafari(bundleId)` (`verify.ts`) backs `--verify` (`33e9bce`). It nudges Safari to scan extensions (`open -a Safari`), then **polls `pluginkit` for up to ~10s** — registration lands asynchronously after Safari launches, so an immediate single query races it and flips the exit code spuriously. It reports two independent facts:
+`verifyInSafari(bundleId)` (`verify.ts`) backs `--verify` (`33e9bce`). It nudges Safari to scan extensions (`open -a Safari`), then **polls `pluginkit` for up to ~10s**: registration lands asynchronously after Safari launches, so an immediate single query races it and flips the exit code spuriously. It reports two independent facts:
 
-- **Registered** — `bundleRegistered()` over the verbose `pluginkit -mAvvv` block.
-- **Enabled** — `parseEnabled()` over the **compact** `pluginkit -mv` listing. The enabled/disabled state is not in the verbose block; it lives in the **flag (election) column** at the start of each compact line. Per `man pluginkit`, `+`/`!` mean the user elected to use it → `true`, `-` means elected to ignore → `false`, and a blank/`=`/`?` column means no election recorded → `null` (not "disabled"). Older regexes that scanned the verbose block for `"enabled"=N` were dead on real output, and a bare `\bdisabled\b` scan false-flagged any extension whose path merely contained the word "disabled".
+- **Registered**: `bundleRegistered()` over the verbose `pluginkit -mAvvv` block.
+- **Enabled**: `parseEnabled()` over the **compact** `pluginkit -mv` listing. The enabled/disabled state is not in the verbose block; it lives in the **flag (election) column** at the start of each compact line. Per `man pluginkit`, `+`/`!` mean the user elected to use it → `true`, `-` means elected to ignore → `false`, and a blank/`=`/`?` column means no election recorded → `null` (not "disabled"). Older regexes that scanned the verbose block for `"enabled"=N` were dead on real output, and a bare `\bdisabled\b` scan false-flagged any extension whose path merely contained the word "disabled".
 
-A `null` enabled state means "registered, couldn't confirm enabled" — best-effort, not failure. Covered by `test/verify.test.js`. See [[Testing and Debugging]] for the full reinstall cycle.
+A `null` enabled state means "registered, couldn't confirm enabled", best-effort, not failure. Covered by `test/verify.test.js`. See [[Testing and Debugging]] for the full reinstall cycle.
 
 ---
 
 ## Temp-load
 
-`writeTempLoadInstructions(stagedDir)` (`tempload.ts`) backs `--temp-load`: it **stages only** — no Xcode project, no build, no signing — and drops a `SAFARI_LOAD_INSTRUCTIONS.md` next to (not inside) the staged dir, so the doc doesn't pollute the folder Safari loads or a `--zip` archive. This targets Safari 18's Develop → **"Add Temporary Extension…"**, which loads an unpacked extension folder directly.
+`writeTempLoadInstructions(stagedDir)` (`tempload.ts`) backs `--temp-load`: it **stages only**: no Xcode project, no build, no signing, and drops a `SAFARI_LOAD_INSTRUCTIONS.md` next to (not inside) the staged dir, so the doc doesn't pollute the folder Safari loads or a `--zip` archive. This targets Safari 18's Develop → **"Add Temporary Extension…"**, which loads an unpacked extension folder directly.
 
-It's the **fastest iteration loop** — no compile at all — with one catch: temporary extensions must be **re-added after every Safari restart** (and still need "Allow Unsigned Extensions", which also resets each restart). Use it while iterating on the shim; switch to `--install --team` once you want persistence.
+It's the **fastest iteration loop**: no compile at all, with one catch: temporary extensions must be **re-added after every Safari restart** (and still need "Allow Unsigned Extensions", which also resets each restart). Use it while iterating on the shim; switch to `--install --team` once you want persistence.
 
 ---
 
 ### See also
-- [[Conversion Pipeline]] — produces the staged payload this subsystem packages
-- [[CLI Reference]] — `--install`, `--team`, `--verify`, `--temp-load`, `--uninstall`, `--install-dir`, `--no-safari-restart`, `--ci`
-- [[Runtime Shim]] — the browser side of the native HTTP/CORS proxy
-- [[Testing and Debugging]] — the reinstall cycle and stale-cache pitfalls
-- [[Limitations and FAQ]] — signing expiry and unsigned-toggle resets
+- [[Conversion Pipeline]], produces the staged payload this subsystem packages
+- [[CLI Reference]], `--install`, `--team`, `--verify`, `--temp-load`, `--uninstall`, `--install-dir`, `--no-safari-restart`, `--ci`
+- [[Runtime Shim]], the browser side of the native HTTP/CORS proxy
+- [[Testing and Debugging]], the reinstall cycle and stale-cache pitfalls
+- [[Limitations and FAQ]], signing expiry and unsigned-toggle resets

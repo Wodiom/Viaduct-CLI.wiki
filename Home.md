@@ -23,7 +23,7 @@ Convert straight from a Chrome Web Store link (the CRX is downloaded for you):
 viaduct "https://chromewebstore.google.com/detail/<name>/<id>"
 ```
 
-Analyze without converting — reports incompatibilities and previews the manifest rewrites:
+Analyze without converting, reports incompatibilities and previews the manifest rewrites:
 
 ```bash
 viaduct ./my-extension.zip --analyze
@@ -61,28 +61,28 @@ The two hardest problems are handled by dedicated subsystems: the **[[Runtime Sh
 ## Documentation map
 
 ### Understand it
-- **[[Architecture]]** — tech stack, source layout, invariants, the build model.
-- **[[Conversion Pipeline]]** — every stage in `convert.ts`, in execution order, with the flow diagram.
+- **[[Architecture]]**: tech stack, source layout, invariants, the build model.
+- **[[Conversion Pipeline]]**: every stage in `convert.ts`, in execution order, with the flow diagram.
 
 ### Use it
-- **[[CLI Reference]]** — every flag, default, standalone mode, exit code, and recipe.
-- **[[Build and Install]]** — Xcode packaging, ad-hoc vs team signing, install/uninstall/verify, temp-load.
-- **[[Limitations and FAQ]]** — what conversion *can't* fix (platform limits, not bugs) + troubleshooting.
+- **[[CLI Reference]]**: every flag, default, standalone mode, exit code, and recipe.
+- **[[Build and Install]]**: Xcode packaging, ad-hoc vs team signing, install/uninstall/verify, temp-load.
+- **[[Limitations and FAQ]]**: what conversion *can't* fix (platform limits, not bugs) + troubleshooting.
 
 ### Subsystems (deep dives)
-- **[[Input Handling]]** — download, extract (magic-byte detection, CRX parsing), clean staging, icon synthesis.
-- **[[Manifest Transform]]** — the manifest rewrite, the DNR sanitizer, the compat-data tables.
-- **[[Analyzer]]** — the compatibility scanner, the issue/severity model, the `--analyze` JSON output.
-- **[[Runtime Shim]]** — the flagship compatibility layer: messaging/port routing, storage, native proxy, SW conversion.
-- **[[OAuth Bridge]]** — the Chrome↔Safari identity/`externally_connectable` handshake (and what it can't fix).
-- **[[Safari Quirks]]** — the cross-cutting catalog of WebKit behaviors viaduct defends against.
+- **[[Input Handling]]**: download, extract (magic-byte detection, CRX parsing), clean staging, icon synthesis.
+- **[[Manifest Transform]]**: the manifest rewrite, the DNR sanitizer, the compat-data tables.
+- **[[Analyzer]]**: the compatibility scanner, the issue/severity model, the `--analyze` JSON output.
+- **[[Runtime Shim]]**: the flagship compatibility layer: messaging/port routing, storage, native proxy, SW conversion.
+- **[[OAuth Bridge]]**: the Chrome↔Safari identity/`externally_connectable` handshake (and what it can't fix).
+- **[[Safari Quirks]]**: the cross-cutting catalog of WebKit behaviors viaduct defends against.
 
 ### Contribute
-- **[[Testing and Debugging]]** — the test suite, the corpus, and the live-Safari debug protocol.
-- **[[Release History]]** — version-by-version timeline, grounded in commits.
+- **[[Testing and Debugging]]**: the test suite, the corpus, and the live-Safari debug protocol.
+- **[[Release History]]**: version-by-version timeline, grounded in commits.
 
 ---
 
 ## What it can't do (read before filing a bug)
 
-Some things are Safari/platform constraints no converter can fix — full uBlock Origin's blocking `webRequest` can't block, `chrome.identity` OAuth logins can't complete, `storage.sync` doesn't sync across devices. See **[[Limitations and FAQ]]** for the full honest list and the real remediation for each.
+Some things are Safari/platform constraints no converter can fix. Full uBlock Origin's blocking `webRequest` can't block, `chrome.identity` OAuth logins can't complete, and `storage.sync` doesn't sync across devices. See **[[Limitations and FAQ]]** for the full honest list and the real remediation for each.
