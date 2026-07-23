@@ -1,6 +1,6 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every `v*` tag triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.7.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.8.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
@@ -8,21 +8,18 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
-## Unreleased, on `fix/safari-runtime-compat` since v1.7.0
+## v1.8.0, 2026-07-23
 
-Working-branch commits after the v1.7.0 tag, not yet published:
+**Theme: Safari runtime-compat fixes, driven by the TWP – Translate Web Pages conversion (#4) and a review-surfaced XHR bug (#6).** Squash-merged as #5 (`7247e8b`) and #8 (`47d2454`); per-fix shorthashes below are the working-branch commits.
 
 - Route content-script messages and XHR through the correct Safari paths (`26605b7`), see [[Runtime Shim]].
 - Stop hijacking `onClicked` actions and preserve `version_name` in the transformed manifest (`5b1bd03`), see [[Manifest Transform]].
-- Guard `ancestorOrigins` reads and rewrite self-page `chrome-extension://` URLs during staging (`02c4007`), see [[Safari Quirks]].
-- Prepend the compat shim to MV2 background scripts (`0240e1d`).
-- Strip `ftp://` from `contextMenus` URL patterns (`4a5cae9`).
-- Cap `commands` at Safari's 4-shortcut limit (`d3fcb9a`), see [[Manifest Transform]].
-- Make top-level content-script globals re-injection-safe (`const`/`let` → `var`) so Safari's double-evaluation of a `document_end`/`all_frames` group into a shared world can't throw *"Can't create duplicate variable"* (`1f22a10`), then normalize `./` and backslash content-script `js` paths so every referenced file is reached (`2dc30ca`), see [[Safari Quirks]] E4.
-
-Stacked on the above, on `fix/issue-6-xhr-timeout-event`:
-
-- Proxied XHR fires `timeout` (+ `loadend`), not `error`, on a timeout (`2501a8b`), see [[Safari Quirks]] D6.
+- Guard `ancestorOrigins` reads and rewrite self-page `chrome-extension://` URLs during staging (`02c4007`), see [[Safari Quirks]] E3 / B1.
+- Prepend the compat shim to MV2 background scripts so the background survives load (`0240e1d`), see [[Safari Quirks]] A1.
+- Strip `ftp://` from `contextMenus` URL patterns (`4a5cae9`), see [[Safari Quirks]] F4.
+- Cap `commands` at Safari's 4-shortcut limit (`d3fcb9a`), see [[Manifest Transform]] / [[Safari Quirks]] A4.
+- Make top-level content-script globals re-injection-safe (`const`/`let` → `var`) so Safari's double-evaluation of a `document_end`/`all_frames` group into a shared world can't throw *"Can't create duplicate variable"* (`1f22a10`), then normalize `./` and backslash content-script `js` paths so every referenced file is reached (`2dc30ca`), see [[Safari Quirks]] E4. **Closes #4.**
+- Proxied XHR fires `timeout` (+ `loadend`), not `error`, on a timeout (`2501a8b`), see [[Safari Quirks]] D6. **Closes #6.**
 
 ---
 
