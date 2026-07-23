@@ -224,6 +224,16 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Source.** `src/runtime/safari-compat-shim.js` (`gatherCookieHeader`, `proxyFetch`, `headersToObj`), `src/manifest/dnr.ts` (`needsAnthropicCorsBypass`), `src/runtime/oauth-bridge.ts`, `6071347`.
 
+### D6. Proxied XHR must fire `timeout`, not `error`, on a timeout
+
+**Quirk (self-inflicted).** When a request is replayed through the native-host proxy (D5), the shim **synthesizes** the XHR's terminal events rather than getting them from the platform. A timeout and a network error are **distinct** XHR terminal states: a timeout fires `timeout` then `loadend` (never `error`), while a fetch/network failure fires `error` then `loadend`. The proxy's timeout path originally routed through the same `fail()` that fires `error`, so a proxied request that timed out looked like a network error.
+
+**Symptom.** Callers that branch on timeout-vs-failure (retry logic, error classification) mis-handle a proxied timeout, they see a network error where there was a timeout, and `addEventListener("timeout")` handlers never fire (only `xhr.ontimeout` did).
+
+**Handling.** `fail()` takes an `isTimeout` flag: the timer path fires `timeout` + `loadend`; the fetch/network-failure path keeps firing `error` + `loadend`. The `timeout` event is routed through the shim's `fire()` so `addEventListener("timeout")` handlers receive it too, not only `xhr.ontimeout`. Covered by `test/xhr-proxy.test.js`.
+
+**Source.** `src/runtime/safari-compat-shim.js` (XHR proxy `fail()` / `fire()`), `2501a8b`.
+
 ---
 
 ## E. Content scripts & world
@@ -259,6 +269,16 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 **Handling.** `guardAncestorOriginsAccess` guards the `[0]` read in staged source so the call sees `""`.
 
 **Source.** `src/convert.ts` (`guardAncestorOriginsAccess`), `src/input/stage.ts`, `02c4007`.
+
+### E4. A content-script group is evaluated twice in one isolated world
+
+**Quirk.** Safari re-evaluates a `document_end` / `document_idle`, `all_frames` content-script group a **second time into a world that already ran it**. An `about:blank` / `about:srcdoc` subframe (and some same-origin navigations) shares its parent frame's isolated world, and Safari fires the injection for that frame again, so every file in the group is evaluated twice in one world. Chrome gives each such frame its own world and never does this.
+
+**Symptom.** The second evaluation is fatal only where a file has a **top-level `const` / `let`**: re-declaring a lexical binding throws *"Can't create duplicate variable"* and aborts the rest of the group, so the extension's content side dies (live: TWP, `const twpI18n` in `lib/i18n.js` then `const startMark` in `contentScript/pageTranslator.js`, the two errors reported). viaduct's own shim/polyfill survive the same double-eval **only because they declare with `var`**, whose re-declaration is a silent no-op. The crash surfaced only after the background stopped dying at load (A1 / `onUpdateAvailable`), which had masked it.
+
+**Handling.** `idempotentContentScriptGlobals` demotes each **column-0 (top-level)** `const`/`let` to `var` in the files an isolated-world `content_scripts` entry references. They are module-scoped singletons assigned once; `var` keeps them **global**, which they must stay (TWP's files share `twpI18n` / `startMark` across the group), and makes the redeclaration harmless, with no change on the normal single-eval path. Scoped to content-script files only, background/popup/library files and `world:"MAIN"` scripts are untouched; minified bundles (one line, already IIFE-wrapped) are naturally skipped since only column-0 declarations match. Top-level `class` is left as-is (no real content-script bundle declares one bare at top level; that would need AST work). Paths are normalized like `collectReferencedPaths` (`^\.?/`, `\`→`/`) so `/lib/x.js`, `./lib/x.js`, and backslash forms all resolve.
+
+**Source.** `src/input/stage.ts` (`idempotentContentScriptGlobals`, `TOPLEVEL_LEXICAL_RE`), `src/convert.ts`, `1f22a10`, `2dc30ca`.
 
 ---
 

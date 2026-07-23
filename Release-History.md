@@ -18,6 +18,11 @@ Working-branch commits after the v1.7.0 tag, not yet published:
 - Prepend the compat shim to MV2 background scripts (`0240e1d`).
 - Strip `ftp://` from `contextMenus` URL patterns (`4a5cae9`).
 - Cap `commands` at Safari's 4-shortcut limit (`d3fcb9a`), see [[Manifest Transform]].
+- Make top-level content-script globals re-injection-safe (`const`/`let` → `var`) so Safari's double-evaluation of a `document_end`/`all_frames` group into a shared world can't throw *"Can't create duplicate variable"* (`1f22a10`), then normalize `./` and backslash content-script `js` paths so every referenced file is reached (`2dc30ca`), see [[Safari Quirks]] E4.
+
+Stacked on the above, on `fix/issue-6-xhr-timeout-event`:
+
+- Proxied XHR fires `timeout` (+ `loadend`), not `error`, on a timeout (`2501a8b`), see [[Safari Quirks]] D6.
 
 ---
 

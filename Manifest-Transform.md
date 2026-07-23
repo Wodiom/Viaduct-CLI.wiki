@@ -14,7 +14,7 @@ The manifest rewrite is not one function. It is a pipeline, orchestrated in `src
 
 1. **`analyzeManifest(m)`**: read-only. Returns `{ issues, permissionsToRemove, needsCdpShim }`. It decides *what* is unsupported (consulting the compat tables) but changes nothing. See **[[Analyzer]]**.
 2. **`transformManifest(m, permissionsToRemove, extPath, opts)`**: the pure core rewrite. Deep-clones its input (`JSON.parse(JSON.stringify(m))`), never touches disk, returns the Safari manifest object.
-3. **Pipeline mutators** that run *after* `transformManifest` and further mutate the same object as a side effect of writing files, `applyDnr`, `convertServiceWorkerToBackgroundPage`, `wireActionHotkey` / `wireActionClickBridge`, `wirePageWorldMainInjection`, plus the on-disk source rewrites `rewriteChromeSchemeLiterals` / `rewriteSelfPageExtensionUrls` in `stage.ts`.
+3. **Pipeline mutators** that run *after* `transformManifest` and further mutate the same object as a side effect of writing files, `applyDnr`, `convertServiceWorkerToBackgroundPage`, `wireActionHotkey` / `wireActionClickBridge`, `wirePageWorldMainInjection`, plus the on-disk source rewrites `rewriteChromeSchemeLiterals` / `rewriteSelfPageExtensionUrls` / `idempotentContentScriptGlobals` in `stage.ts`. (`idempotentContentScriptGlobals` reads the transformed `content_scripts` but only rewrites source, it doesn't mutate the manifest.)
 4. **`writeManifest(targetDir, manifest)`**: the final write. Drops an empty `content_scripts: []` (Safari rejects it) then serializes.
 
 So "the transform" below means *the whole rewrite*, and each row says which function actually performs it.

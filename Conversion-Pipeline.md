@@ -40,7 +40,7 @@ Every function named below is called in `convert.ts`. Each stage links to its de
 7. **Stage clean assets**: `stageExtension` (`input/stage.ts`).
    Copies only manifest-referenced files (`collectReferencedPaths`) into `<output>/staged_extension/` (a **persistent** dir, not scratch, so dev-mode symlinks survive cleanup). Returns any dropped assets, which are warned about. This staged dir is the working tree every later stage mutates. See [[Input Handling]].
 
-8. **Source rewrites the shim can't do at runtime**: five `input/stage.ts` passes over the staged JS:
+8. **Source rewrites the shim can't do at runtime**: five `input/stage.ts` passes over the staged JS (a sixth, `idempotentContentScriptGlobals`, runs later at stage 11a once the transformed manifest is known):
    - `inlineImmutableEnums`, inline `chrome.scripting.ExecutionWorld.ISOLATED` to its literal (Safari's `chrome.scripting` is a frozen host slot the shim can't extend).
    - `rewriteRuntimeIdUrlMatchers`, strip `runtime.id +` from port-URL regexes (Safari's `runtime.id` is the bundle id, not the URL host, so matchers would never fire).
    - `rewriteChromeSchemeLiterals`, rewrite hardcoded `chrome-extension:` self-page checks (Safari pages are `safari-web-extension://`). Runs **before** the shim/polyfill are written, whose templates carry `chrome-extension://` on purpose.
@@ -57,6 +57,9 @@ Every function named below is called in `convert.ts`. Each stage links to its de
 
 11. **Transform the manifest**: `transformManifest` (`manifest/manifest.ts`).
     Strips unsupported permissions (from stage 4), rewrites keys for Safari (removes `key`), prepends the shim/polyfill to content scripts, and applies MV3/Safari-version adjustments. Produces the in-memory `transformed` manifest that the remaining stages read and further mutate; it is **not written to disk yet** (see stage 20). Honors `--keep-module` and `--min-safari`. See [[Manifest Transform]].
+
+11a. **Make content-script globals re-injection-safe**: `idempotentContentScriptGlobals` (`input/stage.ts`).
+    Runs right after `transformManifest` because it needs the finalized `content_scripts` list. Demotes each top-level `const`/`let` to `var` in the files an isolated-world content-script entry references, so Safari's second evaluation of a `document_end`/`all_frames` group into a shared world (about:blank/srcdoc subframes) doesn't throw *"Can't create duplicate variable"* and kill the group. `world:"MAIN"` and non-content-script files are untouched. See [[Input Handling]] / [[Safari Quirks]] (E4).
 
 12. **Neutralize DNR header rules**: `applyDnr` (`manifest/dnr.ts`).
     Rewrites/neutralizes `declarativeNetRequest` rules Safari can't honor (e.g. unsupported header modifications), emitting warnings. See [[Manifest Transform]].
@@ -142,10 +145,10 @@ With **`--install`**, moves the product into `~/Applications` and (for native me
   writeShim + polyfill + injectShimIntoHtmlPages  ──────────  (skip if --no-shim)
   (runtime/shim)          │
                           ▼
-  transformManifest ─▶ applyDnr ─▶ applyOAuthBridge ─▶ wireAction(hotkey|clickBridge)
-  (prepends shim to CS)  (manifest)  (skip if           (runtime/shim)
-   strips `key`                       --no-oauth-bridge)      │
-                                                              ▼
+  transformManifest ─▶ idempotentContentScriptGlobals ─▶ applyDnr ─▶ applyOAuthBridge ─▶ wireAction(hotkey|clickBridge)
+  (prepends shim to CS)  (top-level const/let → var        (manifest)  (skip if           (runtime/shim)
+   strips `key`           in isolated-world CS files)                   --no-oauth-bridge)      │
+                                                                                               ▼
   convertServiceWorkerToBackgroundPage ─▶ wireCdpKeepalive ─▶ wirePageWorldMainInjection
   (→ non-persistent bg page; hoist importScripts   (if CDP)   (world:"MAIN")
    as classic <script>, CSP-safe)
