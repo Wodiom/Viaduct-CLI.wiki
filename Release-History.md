@@ -8,6 +8,21 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
+## Unreleased
+
+**Theme: an adversarially-verified sweep over the whole pipeline — eight correctness/robustness fixes, none behavior-visible on the happy path.** All land in `92fa2ee`.
+
+- Recover the CRX-embedded `key` with the lenient `parseJsonc`, not strict `JSON.parse`. A Chrome manifest carrying a BOM, `//` comment, or trailing comma made `JSON.parse` throw, so the key was silently dropped and the derived Chrome id (OAuth bridge, `chrome-extension://` origin spoof) was lost for exactly the bundles most likely to be hand-edited (`92fa2ee`), see [[Input Handling]] and [[OAuth Bridge]].
+- `defaultBundleId` now hashes whenever the slug isn't a *lossless* rendering of the name, not only when it's empty. Two distinct names reducing to the same non-empty slug (`Foo`/`1Foo`, `Cafe`/`Café`, `MyExt`/`My-Ext`) previously collapsed to one bundle id and shadowed each other in LaunchServices (`92fa2ee`), see [[Build and Install]].
+- `--uninstall` reads the installed app's real `CFBundleIdentifier` to key the native-messaging broker LaunchAgent, instead of recomputing the *default* id. An extension installed with a custom `--bundle-id` used to leave an orphaned `KeepAlive` agent running `open` on the deleted app forever (`92fa2ee`), see [[Build and Install]] and [[OAuth Bridge]].
+- The whole-download 5-minute wall-clock deadline is threaded through the redirect recursion as one shared deadline, instead of re-armed per hop — a 5-hop redirect chain could otherwise stay open ~30 min (`92fa2ee`), see [[Input Handling]].
+- The `ancestorOrigins` guard regex no longer allows `)`/`]` in the receiver walk-back, so it can't start a match mid-expression (`foo().ancestorOrigins…`) and emit unbalanced parentheses. Latent (real bundles never call through to `ancestorOrigins`), but a token rewrite must never be able to produce invalid JS (`92fa2ee`), see [[Safari Quirks]] E3.
+- The action hotkey maps a *named* command key to its DOM `KeyboardEvent.key` form (`Up` → `ArrowUp`, `Space` → `" "`, …) instead of the bare WebExtensions token, and falls back to the `Ctrl+Shift+Y` default when a token is unmappable. A command like `Ctrl+Shift+Up` used to wire a shortcut that could never fire (`92fa2ee`), see [[Runtime Shim]] and [[Safari Quirks]] A5.
+- Drop the dead `try/catch` around `Buffer.from(key, "base64")` in `deriveChromeId` — Node's base64 decoder never throws; the `der.length === 0` check is the real malformed-key guard (`92fa2ee`), see [[OAuth Bridge]].
+- Strip comments before the `importScripts` dynamic-argument residue test, so `importScripts("a.js" /*x*/, "b.js")` is recognized as fully static instead of being flipped to dynamic — which needlessly triggered webpack-chunk collection and module-mode background loading (`92fa2ee`), see [[Runtime Shim]] and [[Conversion Pipeline]].
+
+Regression tests added for the bundle-id collision, the hotkey key mapping, and the `ancestorOrigins` call-receiver balance.
+
 ## v1.8.0, 2026-07-23
 
 **Theme: Safari runtime-compat fixes, driven by the TWP – Translate Web Pages conversion (#4) and a review-surfaced XHR bug (#6).** Squash-merged as #5 (`7247e8b`) and #8 (`47d2454`); per-fix shorthashes below are the working-branch commits.

@@ -68,7 +68,7 @@ So the id must be derived **before** the strip. The pipeline enforces this order
 
 > base64 CRX public key (`manifest.key`, DER) → **SHA-256** → **first 16 bytes** → each nibble (`0` through `15`) mapped to a letter (`a` through `p`).
 
-It returns `undefined` for an unpacked extension (no `key`) or a malformed key; the templates then fall back to the live runtime id. The derivation is **generic**: it was deliberately changed from hardcoding one extension's id to deriving it from the CRX public key so it works for any extension `(208eaa6)`.
+It returns `undefined` for an unpacked extension (no `key`) or a key that decodes to zero bytes; the templates then fall back to the live runtime id. The malformed-key guard is the `der.length === 0` check, not a `try/catch` — `Buffer.from(str, "base64")` never throws (it decodes what it can and ignores invalid characters), so the old `try/catch` around it was dead code and was dropped (`92fa2ee`). The derivation is **generic**: it was deliberately changed from hardcoding one extension's id to deriving it from the CRX public key so it works for any extension `(208eaa6)`.
 
 ---
 

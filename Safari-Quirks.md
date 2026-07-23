@@ -73,6 +73,7 @@ The actual toggle lives in the content script's `runtime.onMessage` listener, so
 - `extractActionMessage` **statically reads** the message literal the background's `onClicked` handler sends to the tab, it searches a 600-char window after the `onClicked` registration for `sendMessage(tab, {…})` and lifts the `{…}` object (e.g. `{type:"TOGGLE_SHELL"}`). Only single-level brace literals qualify; a dynamic/computed message fails and falls through to Path 2.
 - `wireActionHotkey` generates a content script that, on a keyboard shortcut, replays that captured message directly to the captured listeners, reproducing the onClicked toggle.
 - **Shortcut selection:** it reuses a declared `commands` key when the binding is unambiguous, `_execute_action`, or a lone declared command. This is safe precisely *because* Safari never fires `commands.onCommand`, so that key was otherwise dead; viaduct then **deletes that now-inert command** so Safari doesn't reserve the combo. With several ambiguous commands it doesn't guess and falls back to **`Ctrl+Shift+Y`**.
+- **Key mapping:** the generated content script matches on `KeyboardEvent.key`, so `parseCombo` maps a *named* WebExtensions key token to its DOM form — `Up`→`ArrowUp`, `Space`→`" "`, `Comma`/`Period`/`PageUp`/`Home`/`End`/… — rather than the bare token. A token it can't map (e.g. a media key) makes `parseCombo` return `null`, and the caller falls back to the `Ctrl+Shift+Y` default rather than wiring a shortcut that can never fire. A command like `Ctrl+Shift+Up` previously wired `key:"up"`, which no `e.key` ever equals, so the hotkey was silently dead (`92fa2ee`).
 - **Requirements:** the message must be statically determinable **and** the extension must have content scripts. When wired, the toolbar button is intentionally left inert.
 
 **Source.** `src/runtime/shim.ts` (`wireActionHotkey`, `extractActionMessage`, `backgroundRegistersActionOnClicked`, `parseCombo`), shim capture in `src/runtime/safari-compat-shim.js`, `e9ba1e3`.
@@ -266,9 +267,9 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 
 **Symptom.** A trailing string method on that `undefined` throws at module load, leaving a blank popup (Salesforce Inspector Reloaded).
 
-**Handling.** `guardAncestorOriginsAccess` guards the `[0]` read in staged source so the call sees `""`.
+**Handling.** `guardAncestorOriginsAccess` guards the `[0]` read in staged source so the call sees `""`. The receiver walk-back class is restricted to a dotted-identifier `Location` chain (`location`, `window.location`, `self.location`, …) — it excludes `)` and `]`, so the match can't start mid-expression at the `)` of a `foo().ancestorOrigins…` and emit unbalanced parentheses in the wrapped output. That's latent (real bundles never call through to `ancestorOrigins`), but a token rewrite must never be able to produce invalid JS (`92fa2ee`).
 
-**Source.** `src/convert.ts` (`guardAncestorOriginsAccess`), `src/input/stage.ts`, `02c4007`.
+**Source.** `src/convert.ts` (`guardAncestorOriginsAccess`), `src/input/stage.ts` (`ANCESTOR_ORIGINS_RE`), `02c4007`, `92fa2ee`. Test: `test/ancestor-origins-guard.test.js`.
 
 ### E4. A content-script group is evaluated twice in one isolated world
 

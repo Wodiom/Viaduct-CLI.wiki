@@ -50,7 +50,7 @@ https://clients2.google.com/service/update2/crx
 The internal `httpGet()` is deliberately careful because the endpoints are untrusted:
 
 - **Size cap**: 100 MB (`MAX_BYTES`); the connection is destroyed the moment the running total exceeds it.
-- **Two independent timeouts**: a 60 s socket **idle** timeout *and* a 5-minute **wall-clock** deadline. The comment records why they differ: equal values made the 100 MB cap unreachable below ~1.7 MB/s, and a slow-drip server that sends a few bytes every `<TIMEOUT_MS` would never trip the idle timeout alone.
+- **Two independent timeouts**: a 60 s socket **idle** timeout *and* a 5-minute **wall-clock** deadline. The comment records why they differ: equal values made the 100 MB cap unreachable below ~1.7 MB/s, and a slow-drip server that sends a few bytes every `<TIMEOUT_MS` would never trip the idle timeout alone. The wall-clock deadline is a single **shared** deadline threaded through the redirect recursion (`httpGet` takes a `deadlineAt` arg and arms each hop's timer to the remaining time), so it bounds the *whole* fetch — chain included. It used to be re-created per hop, so a 5-hop redirect chain could run ~6× the advertised limit (`92fa2ee`).
 - **Settle-exactly-once** guard so a size-cap reject and a buffered `end` can't both fire.
 - **Protocol-matched agent**: `isUrl()` permits `http://`, and `https.get` throws synchronously on it; the fetcher picks the matching `node:http`/`node:https` agent.
 
@@ -96,7 +96,7 @@ Every length is bounds-checked against the buffer, and a header that fills the e
 - **CRX2**: the public key is stored inline right after the header.
 - **CRX3**: a minimal protobuf field-walker reads the `CrxFileHeader`. The `signed_header_data` (field `10000`) holds the authoritative 16-byte `crx_id` (field `1`); the header also carries several `AsymmetricKeyProof`s (fields `2`/`3`). The code returns the proof key whose SHA-256, truncated to 16 bytes, **matches the `crx_id`**: there can be several proofs and only one matches.
 
-After extraction, if the input was a CRX, `extractExtension()` injects the recovered key into the staged `manifest.json` (only when `key` is absent), so the rest of the pipeline (chrome-extension origin, `runtime.id` spoof, see [[Manifest Transform]]) has a real id. This id-from-CRX-key feature landed in `34d4724`; its CRX3-parsing tests in `748a9eb`.
+After extraction, if the input was a CRX, `extractExtension()` injects the recovered key into the staged `manifest.json` (only when `key` is absent), so the rest of the pipeline (chrome-extension origin, `runtime.id` spoof, see [[Manifest Transform]]) has a real id. The manifest is read for this with the lenient `parseJsonc` (same as `loadManifest`), not strict `JSON.parse` — a Chrome bundle whose `manifest.json` carries a BOM, `//` comment, or trailing comma used to throw here, silently dropping the recovered key and losing the derived Chrome id downstream (`92fa2ee`). This id-from-CRX-key feature landed in `34d4724`; its CRX3-parsing tests in `748a9eb`.
 
 ### Folder unwrap (single-manifest-subdir descent)
 
