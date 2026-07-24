@@ -305,6 +305,18 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 
 ---
 
+### E6. Native content-to-background messaging only survives on the unwrapped runtime
+
+**Quirk.** Safari delivers a content script's native `runtime.sendMessage` to the background, and lets the background's `sendResponse` travel back, but only while both sides are registered on the **real, unwrapped** `chrome`/`browser` runtime. The shim's storage relay (for extension-page-to-background messaging, which Safari genuinely drops) republishes `chrome`/`browser` as a `Proxy`. Wrapping a content script's runtime in that Proxy makes Safari quietly stop delivering its messages, and the relay can't stand in because a content script's `storage.local` is a separate partition from the background's, so a relayed request written on the page side is never seen by the background.
+
+**Symptom.** A converted extension whose content script sends a message to its background and waits for the reply hangs with no error (live: TWP - Translate Web Pages, whose page translator sends `{action:"translateHTML"}` and awaits the response, so no page ever translated). The extension pages still work, only the content-to-background path is dead.
+
+**Handling.** The relay block bails out at the top when `location.protocol` is not an extension scheme, so a content script keeps its native, unwrapped runtime and uses Safari's native transport. For the same reason the compat shim is no longer prepended to an MV2 `background.scripts` list, wrapping the background's own runtime broke the native content-to-background delivery it needs to receive. The relay stays scoped to the extension pages (popover, panel, options) that actually need it. This matches the pre-relay builds, which never wrapped either context.
+
+**Source.** `src/runtime/safari-compat-shim.js` (relay IIFE `location.protocol` guard), `src/manifest/manifest.ts` (no MV2 `background.scripts` injection); tests `test/sendmessage-relay-scope.test.js`, `test/mv2-background-shim.test.js`.
+
+---
+
 ## F. UI & rendering
 
 See [[Runtime Shim]] for the injected sizing/theme/download logic.

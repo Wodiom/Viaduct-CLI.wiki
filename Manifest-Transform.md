@@ -46,7 +46,7 @@ So "the transform" below means *the whole rewrite*, and each row says which func
 | `browser_specific_settings.safari` | **Injected** with `strict_min_version` (default **15.4**, override via `--min-safari`; an existing value is preserved) and **no max cap** | 15.4 is the MV3 floor; a `strict_max_version` (e.g. `18.*`) would hide the extension on newer Safari. | `(45f4d29)` |
 | `action` / `browser_action` | **Normalized** to the key valid for this MV; a mismatched key is migrated, a duplicate wrong key deleted; a `default_popup` is wired only when safe | Safari rejects `action` in an MV2 manifest and ignores `browser_action` under MV3; wiring a popup onto a code-driven button hijacks the click. | `transformManifest` |
 | `content_scripts[].js` | **Shim + polyfill prepended** (order: `[polyfill, shim, ...original]`); `world:"MAIN"` scripts skipped | The page context has no `chrome`/`browser`; the bundled polyfill throws there. | `transformManifest` |
-| MV2 `background.scripts` | **Shim + polyfill prepended** | Safari runs them in array order; the extension's own script reading a Chrome-only surface first throws and aborts the whole background before listeners register. | `(0240e1d)` |
+| MV2 `background.scripts` | **Left untouched** (no shim/polyfill prepended) | The compat shim wraps the runtime in a relay `Proxy`, and Safari only delivers a content script's native `runtime.sendMessage` to a background registered on the real, unwrapped runtime. Wrapping the background breaks that delivery, so an extension whose content script messages its background goes dead (TWP: `translateHTML` never reaches the background). See [[Safari Quirks]] E6. | `transformManifest` |
 
 ### Permission stripping in detail
 
