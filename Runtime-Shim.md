@@ -236,6 +236,8 @@ These belong to viaduct's debug protocol; see [[Testing and Debugging]] for how 
 
 `writePolyfill(targetDir)` copies the bundled `webextension-polyfill.min.js` into the staged extension for promise-based `browser.*` parity: the polyfill no-ops when a native `browser` already exists (Safari/Firefox) and otherwise wraps `chrome.*` callbacks as promises. It must load **before** the compat shim so the shim's `browser`-namespace patches apply to the polyfilled object; `injectShimIntoHtmlPages` and `convertServiceWorkerToBackgroundPage` both emit its tag ahead of the shim tag.
 
+If the extension **already ships its own** `browser-polyfill.min.js` (uBlock Origin does), `writePolyfill` writes viaduct's copy under `viaduct-browser-polyfill.min.js` and returns that name instead of overwriting the extension's file. The old unconditional copy replaced the exact build the extension's content scripts were compiled against, breaking them (`622001c`), see [[Safari Quirks]] E5. Since webextension-polyfill is idempotent, loading both copies in sequence is harmless.
+
 ---
 
 ## Opting out

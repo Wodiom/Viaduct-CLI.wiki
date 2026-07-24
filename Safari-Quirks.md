@@ -291,6 +291,16 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 
 **Source.** `src/input/stage.ts` (`idempotentContentScriptGlobals`, `TOPLEVEL_LEXICAL_RE`), `src/convert.ts`, `1f22a10`, `2dc30ca`.
 
+### E5. viaduct's polyfill overwrote an extension that ships its own `browser-polyfill.min.js`
+
+**Quirk.** Not a Safari behavior but a viaduct-side collision with the same fatal shape as E4: an extension that bundles its own `browser-polyfill.min.js` had that file replaced by viaduct's webextension-polyfill build. `writePolyfill` copied viaduct's copy to the fixed name `browser-polyfill.min.js` in the stage dir unconditionally, clobbering the extension's own.
+
+**Symptom.** uBlock Origin (1.71.0, MV2) installed, enabled, was granted `*://*/*`, and rendered its toolbar badge from the background, but no content script ran on any page: no cosmetic-filter `<style>` was injected and nothing was hidden (#10). uBlock's `vapi.js` is the first of its own scripts in the content-script list and is built against uBlock's polyfill; loaded against viaduct's different build it threw, and because a throw aborts the rest of a content-script group, `contentscript.js` (the cosmetic/element-hiding engine, listed after it) never ran. The background badged because its failure path was separate.
+
+**Handling.** `writePolyfill` no longer overwrites an existing `browser-polyfill.min.js`. When the stage already contains one (the extension ships its own), viaduct writes its copy under `viaduct-browser-polyfill.min.js` and returns that name, so the manifest prepend, HTML injection, and background page all reference viaduct's copy while the extension's file stays byte-for-byte intact. webextension-polyfill is idempotent (it no-ops once `browser` exists), so loading both in sequence is harmless. The alt name is added to `wirePageWorldMainInjection`'s own-files set so it isn't mistaken for a page-world rewrite candidate.
+
+**Source.** `src/runtime/shim.ts` (`writePolyfill`, `POLYFILL_ALT_FILENAME`, `wirePageWorldMainInjection`), `622001c`.
+
 ---
 
 ## F. UI & rendering
