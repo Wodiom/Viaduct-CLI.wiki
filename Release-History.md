@@ -10,6 +10,8 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ## Unreleased
 
+- Don't hijack a `setPopup`-driven toolbar button with the action-click bridge. The bridge treated any background that mentioned `onClicked` next to `action`/`browserAction` as an onClicked-driven button and injected a transparent stub `default_popup`. But an extension can register `onClicked` and still wire its real popup at runtime via `setPopup`, which Safari honors, so the stub overrode it and the extension's own popup never opened. TWP (Translate Web Pages) is exactly this shape: it sets `popup/popup.html` via `setPopup` at startup and its `onClicked` fires only under a non-default config, so clicking the toolbar button showed an empty gray stub and there was no way to start a translation. `backgroundRegistersActionOnClicked` now opts out when the same background sets a non-empty popup via `setPopup`; an empty `setPopup({popup:""})` clears the popup and doesn't opt out. Fixed in both detector copies (`e04d014`), see [[Runtime Shim]] and [[Safari Quirks]] A5.
+
 **Theme: an adversarially-verified sweep over the whole pipeline — eight correctness/robustness fixes, none behavior-visible on the happy path.** All land in `92fa2ee`.
 
 - Recover the CRX-embedded `key` with the lenient `parseJsonc`, not strict `JSON.parse`. A Chrome manifest carrying a BOM, `//` comment, or trailing comma made `JSON.parse` throw, so the key was silently dropped and the derived Chrome id (OAuth bridge, `chrome-extension://` origin spoof) was lost for exactly the bundles most likely to be hand-edited (`92fa2ee`), see [[Input Handling]] and [[OAuth Bridge]].

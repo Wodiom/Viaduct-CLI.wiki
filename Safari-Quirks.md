@@ -65,6 +65,8 @@ See [[Manifest Transform]] for the transform pass and [[Runtime Shim]] for the c
 
 **Handling.** viaduct wires one of **two paths, in strict priority order.** Both start from the same heuristic (`backgroundRegistersActionOnClicked`: the background source references `onClicked` alongside `action`/`browserAction`) and both must run **before** the SW→page conversion so the background scripts are still on the manifest for static scanning.
 
+> **`setPopup` opt-out.** The heuristic returns **false** when the same background source calls `(browser|page)Action.setPopup({popup:"…"})` with a **non-empty** popup. Such a button is **popup-driven**, not onClicked-driven, its `onClicked` handler is usually a no-op or a conditional fallback, and the real UI is a popup wired at runtime, which Safari honors. Treating it as onClicked-driven made both paths hijack the button: the bridge injected a transparent stub `default_popup` that overrode the runtime `setPopup`, so the extension's real popup never opened. This is what killed **TWP (Translate Web Pages)**: its toolbar button sets `popup/popup.html` via `setPopup` at startup, and its `browserAction.onClicked` handler only acts when `translateClickingOnce` is on (off by default), so clicking the button opened an empty gray stub and there was no way to trigger a translation. An empty `setPopup({popup:""})` **clears** the popup and does *not* opt out, that button is genuinely onClicked-driven (`e04d014`).
+
 #### Path 1, In-page hotkey (popover-free, **preferred**)
 
 The actual toggle lives in the content script's `runtime.onMessage` listener, so viaduct reproduces the toggle *entirely in the page*, with **no toolbar popup and no popover** (Safari's popover, see A6, is un-closable, avoiding it is the whole point).
@@ -76,7 +78,7 @@ The actual toggle lives in the content script's `runtime.onMessage` listener, so
 - **Key mapping:** the generated content script matches on `KeyboardEvent.key`, so `parseCombo` maps a *named* WebExtensions key token to its DOM form — `Up`→`ArrowUp`, `Space`→`" "`, `Comma`/`Period`/`PageUp`/`Home`/`End`/… — rather than the bare token. A token it can't map (e.g. a media key) makes `parseCombo` return `null`, and the caller falls back to the `Ctrl+Shift+Y` default rather than wiring a shortcut that can never fire. A command like `Ctrl+Shift+Up` previously wired `key:"up"`, which no `e.key` ever equals, so the hotkey was silently dead (`92fa2ee`).
 - **Requirements:** the message must be statically determinable **and** the extension must have content scripts. When wired, the toolbar button is intentionally left inert.
 
-**Source.** `src/runtime/shim.ts` (`wireActionHotkey`, `extractActionMessage`, `backgroundRegistersActionOnClicked`, `parseCombo`), shim capture in `src/runtime/safari-compat-shim.js`, `e9ba1e3`, `190133d` (ungate the content-script capture).
+**Source.** `src/runtime/shim.ts` (`wireActionHotkey`, `extractActionMessage`, `backgroundRegistersActionOnClicked`, `setsNonEmptyPopup`, `parseCombo`), shim capture in `src/runtime/safari-compat-shim.js`, `e9ba1e3`, `190133d` (ungate the content-script capture), `e04d014` (setPopup opt-out).
 
 #### Path 2, Synthetic transparent popup (fallback)
 
@@ -87,7 +89,7 @@ Used **only** when the hotkey can't be wired (dynamic message, or no content scr
 - The popup then calls `__viaductFireClick(id)` on that page, which **replays the real `onClicked` listeners in the background realm** (so their `tabs.sendMessage` correctly reaches the content script). The call is **deduped on the id** so retries (which cover wake latency, up to 80 tries × 100 ms) fire exactly one toggle.
 - **Safari limitation:** a toolbar popup **always** draws a popover that script cannot close, `window.close()` / `blur()` / refocus are all ignored. So this path shows a brief popover that dismisses on the next interaction. This is exactly why Path 1 is preferred.
 
-**Source.** `src/runtime/shim.ts` (`wireActionClickBridge`, `actionSlot`), background replay in `src/runtime/safari-compat-shim.js` (`__viaductFireClick` / `__viaductOnClicked`), `e9ba1e3`.
+**Source.** `src/runtime/shim.ts` (`wireActionClickBridge`, `actionSlot`, `setsNonEmptyPopup`), background replay in `src/runtime/safari-compat-shim.js` (`__viaductFireClick` / `__viaductOnClicked`), `e9ba1e3`, `e04d014` (setPopup opt-out).
 
 > **Wiring order** (`src/convert.ts`): `wireActionHotkey` is attempted first; only on `null` does `wireActionClickBridge` run; then `convertServiceWorkerToBackgroundPage`.
 
