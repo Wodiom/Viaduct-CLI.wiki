@@ -61,6 +61,8 @@ viaduct wires the shim into every context an extension has:
 
 **Load order is deliberate and critical.** The shim loads *before* the bundle's own content script. That ordering is what lets the shim capture the bundle's `runtime.onMessage`/`onConnect` listeners as they register (stored in `msgListeners` and surfaced via helpers like `self.__viaductMsgListeners`), the key to the "popover-free toggle" and the synthetic action-click bridge. The `browser-polyfill` loads *before* the shim so the shim's `browser`-namespace patches apply to the polyfilled object.
 
+The `__viaductMsgListeners` capture runs in every content-script context unconditionally. It can't be gated on reading `content_scripts` back from `chrome.runtime.getManifest()` to decide whether a hotkey was wired: Safari omits `content_scripts` from `getManifest()` inside a content script, so that read returns nothing and the capture silently never installs, leaving the hotkey with an empty listener list (live: SuperDev Pro's `Cmd+Shift+S`, `190133d`). See [[Safari Quirks]] A5.
+
 ---
 
 ## Why it's plain `.js`, not `.ts`
