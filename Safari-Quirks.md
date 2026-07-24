@@ -91,6 +91,16 @@ Used **only** when the hotkey can't be wired (dynamic message, or no content scr
 
 > **Wiring order** (`src/convert.ts`): `wireActionHotkey` is attempted first; only on `null` does `wireActionClickBridge` run; then `convertServiceWorkerToBackgroundPage`.
 
+### A6. A `chrome://` scheme URL in `permissions` makes the whole manifest invalid
+
+**Quirk.** A `permissions` entry that is a host match pattern with a scheme Safari's validator can't parse (`chrome://favicon/`, `ws://…`) isn't merely ignored the way a stray `https://site/*` in `permissions` is. Safari treats the entire manifest as invalid and refuses to load the extension.
+
+**Symptom.** The converted app installs, signs cleanly, and registers with pluginkit (`viaduct --list` shows it), but Safari never adds it to its extension state and it doesn't appear in Settings → Extensions. A restart doesn't help. The extension is dead, not degraded. Tampermonkey shipped `chrome://favicon/` in `permissions` and hit exactly this (#11).
+
+**Handling.** `transformManifest` drops any `permissions` / `optional_permissions` entry that looks like a host pattern (`includes("://")`) and fails `matchPatternError`, the same filter already applied to `host_permissions`. A plain permission name (`tabs`) has no scheme and is untouched; a legal `https://` pattern passes `matchPatternError`, so the deliberate warn-don't-move behavior for a misplaced-but-grantable host pattern (see the MV3 branch in `analyzeManifest`) is preserved. The analyzer reports the unparseable-scheme case as auto-fixed rather than telling the author to move a value Safari can't grant in `host_permissions` either.
+
+**Source.** `src/manifest/manifest.ts` (`transformManifest` permission filter, `analyzeManifest` MV3 host-pattern branch, `matchPatternError`), `31d13b9`.
+
 ---
 
 ## B. Origins, URLs & scheme

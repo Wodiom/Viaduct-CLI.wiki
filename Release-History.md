@@ -23,6 +23,8 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 Regression tests added for the bundle-id collision, the hotkey key mapping, and the `ancestorOrigins` call-receiver balance.
 
+- Strip a `chrome://`-scheme URL (and any other unparseable-scheme host pattern, e.g. `ws://`) from `permissions` / `optional_permissions` during transform. Tampermonkey ships `chrome://favicon/` in `permissions`; left in place, Safari treats the whole manifest as invalid and never loads the extension, even though it installs and registers with pluginkit. The analyzer already warned but the converter left it alone (warn-don't-move), which is right for a merely-ignored `https://` pattern but fatal for a Chrome-only scheme Safari can't grant anywhere. The transform now drops these the same way `host_permissions` already filters unparseable schemes, and the analyzer reports the case as auto-fixed (`31d13b9`), see [[Manifest Transform]] and [[Safari Quirks]] A6. **Closes #11.**
+
 ## v1.8.0, 2026-07-23
 
 **Theme: Safari runtime-compat fixes, driven by the TWP – Translate Web Pages conversion (#4) and a review-surfaced XHR bug (#6).** Squash-merged as #5 (`7247e8b`) and #8 (`47d2454`); per-fix shorthashes below are the working-branch commits.
