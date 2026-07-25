@@ -7,6 +7,7 @@
 **Use**
 - [[CLI Reference]]
 - [[Build and Install]]
+- [[Tested Extensions]]
 - [[Limitations and FAQ]]
 
 **Subsystems**
