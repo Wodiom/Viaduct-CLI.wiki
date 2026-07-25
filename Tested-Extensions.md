@@ -69,10 +69,11 @@ These build and install. Nobody has sat down with them in Safari, so they have n
 | Google Translate | 2.0.17 | 3 |
 | Jump Cutter | 1.32.2 | 3 |
 | Salesforce Inspector Reloaded | 1.271 | 3 |
+| Tampermonkey | 5.5.0 | 3 |
 | Tampermonkey BETA | 5.5.6237 | 3 |
 | Inject Control | 1.0 | 2 |
 
-Tampermonkey is the interesting one. It ships `chrome://favicon/` in `permissions`, which made Safari reject the whole manifest and refuse to load an extension that had otherwise installed and registered fine. That's fixed (`31d13b9`), so it loads now, but whether userscripts actually run is an open question.
+Tampermonkey took two fixes just to get this far. It ships `chrome://favicon/` in `permissions`, which made Safari reject the whole manifest and refuse to load an extension that had otherwise installed and registered fine (`31d13b9`). And because it declares `webRequestBlocking` over `<all_urls>` while building its DNR rules at runtime, the content-blocker check classified a userscript manager as an ad blocker and aborted the conversion (`3403ff7`). Both are fixed, the stable 5.5.0 build converts and builds clean, and whether userscripts actually run is the open question.
 
 ---
 
