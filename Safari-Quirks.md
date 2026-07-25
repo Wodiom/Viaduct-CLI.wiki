@@ -207,6 +207,40 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 
 ---
 
+### C3. `chrome.userScripts` has no Safari equivalent, and a registry alone runs nothing
+
+**Quirk.** Safari has no dynamic user-script API. The shim keeps a coherent
+`chrome.userScripts` registry so register/update/getScripts/unregister round-trip, but a
+registry that nothing reads injects nothing, and an extension whose entire injection
+strategy is this API ships no `content_scripts` to fall back on. Tampermonkey is exactly
+that: its manifest declares no content scripts at all, so its userscripts saved, listed
+as enabled in the popup, and never ran on a single page.
+
+**Symptom.** Scripts are managed correctly and have no effect.
+
+**Handling.** The background publishes its registry to `storage.local` on every
+register, update and unregister, and viaduct injects a content script (only into
+extensions that asked for the `userScripts` permission) that reads it at
+`document_start`, matches the page URL itself, and evaluates what applies. Storage
+rather than messaging: `runtime.sendMessage` broadcasts to every listener and the first
+`sendResponse` wins, and Tampermonkey's own background handler consumed the request and
+answered with nothing on all twelve retries. Storage also outlives the background being
+torn down, so an injector that runs before the background has woken still finds the
+scripts.
+
+**What this still does not fix.** A manager that builds its own script sandboxes gets
+its runtime injected but not wired up. Tampermonkey publishes `content.js` and `page.js`
+through this API; `content.js` installs a `pagejs` setter on a sandbox global it creates
+via its own bridge, and `page.js` is an assignment meant to trip that setter from inside
+that sandbox. Evaluating them in the isolated world assigns where no setter is
+listening, so the runtime loads and nothing happens. Matching that means reimplementing
+how Tampermonkey expects a browser to hand scripts to its sandboxes.
+
+**Source.** `src/runtime/safari-compat-shim.js`, `src/runtime/shim.ts`
+(`wireUserScriptsContentScript`), `62ec130`.
+
+---
+
 ## D. DNR & networking
 
 See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations and FAQ]] for the reporting.
