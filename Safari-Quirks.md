@@ -117,6 +117,33 @@ Used **only** when the hotkey can't be wired (dynamic message, or no content scr
 
 ---
 
+### A8. Host access defaults to Ask, and every reinstall resets it
+
+**Quirk.** Safari does not grant broad host access on install. `<all_urls>` and every
+host pattern start at **Ask**, and the grant is per install: `--install` replaces the app
+and the extension comes back with no access, however many times it was granted before.
+
+**Symptom.** Everything that touches a page goes quiet at once. Content scripts do not
+inject, and `tabs.onUpdated` and `webNavigation.onCommitted` are not delivered for the
+ungranted site either, so a background listener looks correctly wired and never fires.
+Extension pages are unaffected, which is what makes it convincing: the popup and options
+page work perfectly while nothing reaches any tab.
+
+**Why it matters for debugging.** A negative result from a build whose access was not
+re-granted proves nothing, and it is easy to mistake for a platform limitation. During
+the Tampermonkey work this produced a confident and wrong conclusion that Safari
+delivers no navigation events to a converted background page, which reached a commit
+message and a doc comment before it was caught.
+
+**Handling.** Nothing to fix in the bundle; this is the user's choice to make. The
+installer prints the grant step, and **[[Testing and Debugging]]** makes confirming it a
+precondition for believing any negative live result. Grant it from the toolbar icon,
+"Always Allow on Every Website", after every reinstall.
+
+**Source.** Safari per-site permission model; `src/build/installer.ts` prints the step.
+
+---
+
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.

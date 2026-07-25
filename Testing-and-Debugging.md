@@ -140,6 +140,75 @@ When a converted extension misbehaves **in Safari**, the failure is usually a Sa
 
 ---
 
+## When each attempt costs someone a reinstall
+
+The protocol above is about finding the cause. This one is about not spending another
+person's afternoon doing it. Every live iteration costs a human a convert, an install, a
+Safari relaunch, a permission grant and a console copy-paste, so a guess shipped to them
+is far more expensive than the same guess tested locally.
+
+These rules come from a Tampermonkey session that took roughly ten reinstall rounds to
+land fixes that one local test would have caught. They are worth following even when the
+next attempt feels obviously right.
+
+**Write the end-to-end test before the first reinstall.** If a feature spans two halves,
+a background that produces and a page that consumes, test both halves in one test:
+publish from the real shim into a fake storage, then run the real generated injector
+against it in a page sandbox and assert the payload actually executed. Build it from data
+shapes captured live (a `getScripts()` dump, a real record from `chrome.storage.local`),
+not from what the API docs say the shape should be. The Tampermonkey injector was fixed
+four times against invented shapes before a test using the real ones settled it.
+
+**Never write `catch {}` in the path being debugged.** A swallowed rejection is
+indistinguishable from a code path that never ran, and the difference is exactly what is
+being investigated. Two silent catches in the user-script wiring turned "the listener is
+attached to a dead stub" into three rounds of guessing.
+
+**Never gate a diagnostic on the condition under test.** A trace that only logs when the
+registry is non-empty cannot tell an empty registry from a listener that never fired.
+Log the entry to the path, then the decision, then the outcome.
+
+**Make diagnostics visible from where the tester is standing.** A content script runs in
+the isolated world, so asking someone to read `window.__yourFlag` from the page console
+returns `undefined` whether it ran or not. Log to the console instead, prefixed, and say
+which console to read. Safari's console also evaluates a multi-line paste as one program
+and prints only the last value, so hand over one snippet that logs a labeled object
+rather than several bare expressions.
+
+**Confirm host access before believing any negative result.** Safari defaults broad host
+access to Ask, and withholds content scripts *and* tab/navigation events for sites that
+were never granted. **Every `--install` reinstalls the app and resets the grant.** A
+"nothing happened" from a build whose access was not re-granted is not evidence of
+anything, and a platform conclusion drawn from one is worse than no conclusion. See
+[[Safari Quirks]].
+
+**Verify the artifact before theorizing about behavior.** Before reasoning about why an
+injected file misbehaves, confirm it is in `staged_extension/`, declared in the written
+manifest, and present in the installed bundle. This costs one shell command and
+invalidates whole branches of speculation.
+
+**Do not build viaduct-internal channels on `runtime.sendMessage`.** It broadcasts to
+every listener and the **first `sendResponse` wins**, so the converted extension's own
+background handler can consume the message and answer with its own shape. Tampermonkey
+did exactly that, on all twelve retries, and the reply came back as `undefined` rather
+than an error, which is indistinguishable from nobody listening. Use `storage.local` for
+anything the shim needs to hand to its own injected code: no race, and it survives the
+background being torn down.
+
+**A backfilled API is not distinguishable from a real one by truthiness.** The shim fills
+missing namespaces with inert events so a module-eval read cannot throw, so
+`chrome.webNavigation.onCommitted` is always present and `addListener` always succeeds.
+Anything that depends on an event actually firing must check `__c2sInert` (see
+`event()` in the shim). Reporting a signal as wired because the object exists produces a
+log line that confidently lies.
+
+**Label evidence quality when recording a finding.** "Safari delivers no navigation
+events" written into a commit message from tests run without host access granted becomes
+a fact the next person builds on. Say what was observed, under what conditions, and what
+remains unverified. A wrong platform claim in the wiki is more expensive than a gap.
+
+---
+
 ## Per-extension reports (local-only)
 
 After a debug session, the outcome is captured as a per-extension report under **`reports/extension-tests/`**, following a **problem → process → solution → what's left** structure. Like `test/`, **`reports/` is gitignored**: these are local QA notes, **not shipped** to the public repo.
