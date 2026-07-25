@@ -37,6 +37,7 @@ None of this is a promise. A new version of the extension, or of Safari, can inv
 | **Dark Reader** | 4.9.128 | 3 | ✅ Working | Pages restyle dark, popup and its controls render, per-site toggles stick. |
 | **Claude in Chrome** | 1.0.80 | 3 | ✅ Working | Popup and side-panel toggle, including the `Cmd+E` open/close cycle that used to spawn a stray tab every other press (`4d1109a`). |
 | **TWP - Translate Web Pages** | 10.1.1 | 2 | ✅ Working | Toolbar button opens the real popup, page translation runs end to end. Took three fixes: the background crash and double content-script injection (`7247e8b`), the `setPopup` hijack that replaced its popup with a gray stub (`6f63db2`), and keeping content scripts on native messaging (`4010230`). |
+| **Tampermonkey** | 5.5.0 | 3 | ⚠️ Partial | Dashboard renders, the editor saves a userscript, and the saved script lands in the list. Took three fixes, all of them viaduct bugs that hit any extension shaped the same way: the offscreen `client.postMessage` black hole that hung every save (`3dd05f2`), the all-or-nothing DNR batch that killed its `*.user.js` interception (`479d518`), and the dropped last locale message that rendered its version as `v0version0` (`937da18`). **Whether a saved userscript actually runs on a page is still unverified**, and it's the thing the extension exists for: the shim's `chrome.userScripts` registry is coherent but does not inject. |
 
 Between them these three cover most of the pipeline: manifest transform, shim injection, message routing, action wiring, and the MV3 service-worker to background-page conversion.
 
@@ -69,11 +70,10 @@ These build and install. Nobody has sat down with them in Safari, so they have n
 | Google Translate | 2.0.17 | 3 |
 | Jump Cutter | 1.32.2 | 3 |
 | Salesforce Inspector Reloaded | 1.271 | 3 |
-| Tampermonkey | 5.5.0 | 3 |
 | Tampermonkey BETA | 5.5.6237 | 3 |
 | Inject Control | 1.0 | 2 |
 
-Tampermonkey took two fixes just to get this far. It ships `chrome://favicon/` in `permissions`, which made Safari reject the whole manifest and refuse to load an extension that had otherwise installed and registered fine (`31d13b9`). And because it declares `webRequestBlocking` over `<all_urls>` while building its DNR rules at runtime, the content-blocker check classified a userscript manager as an ad blocker and aborted the conversion (`3403ff7`). Both are fixed, the stable 5.5.0 build converts and builds clean, and whether userscripts actually run is the open question.
+Tampermonkey BETA is the same bundle as the stable build above, one version ahead. The stable one is worth reading as a case study: getting it from "installs and registers fine" to "saves a script" took five separate fixes, and only the first two were visible before install. It ships `chrome://favicon/` in `permissions`, which made Safari reject the whole manifest (`31d13b9`), and it declares `webRequestBlocking` over `<all_urls>` while building its DNR rules at runtime, which made the content-blocker check mistake a userscript manager for an ad blocker and abort the conversion (`3403ff7`). The other three only showed up under live use.
 
 ---
 

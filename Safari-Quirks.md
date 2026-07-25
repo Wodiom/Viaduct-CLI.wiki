@@ -105,6 +105,18 @@ Used **only** when the hotkey can't be wired (dynamic message, or no content scr
 
 ---
 
+### A7. Safari drops the last message in `_locales/<locale>/messages.json`
+
+**Quirk.** Safari does not load the final entry of a locale catalog. `i18n.getMessage` returns `""` for that key in every form: with no substitution, with a string substitution, with an array substitution.
+
+**Symptom.** One string in the UI comes back empty and the extension falls back to rendering its raw message key. Live on Tampermonkey, whose last message is `v0version0` (`"v$version$"`): its dashboard header read a literal `v0version0` where the version belongs, while `top_level_await`, the entry immediately before it, resolved normally. It is neither a size cutoff nor a gap in placeholder resolution, both of which were the obvious suspects: entries past the same byte offset resolve, and other placeholder messages resolve. The entry is dropped for being last.
+
+**Handling.** Staging appends a sacrificial `viaduct_locale_tail_guard` message to every catalog so the extension's own last string is no longer last. The insert is textual, ahead of the closing brace, so the shipped formatting and escapes survive byte for byte, and a catalog that isn't a non-empty JSON object is skipped.
+
+**Source.** `src/input/stage.ts` (`guardLocaleTailMessage`), `937da18`.
+
+---
+
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.
@@ -183,6 +195,18 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 
 ---
 
+### C2. A fabricated `clients` list still has to deliver a SW to offscreen `postMessage`
+
+**Quirk.** Chrome's documented way to hand binary data to an offscreen document is `client.postMessage(msg, [port2])` over `self.clients.matchAll()`, with the reply arriving on the port's twin and the offscreen document listening on `navigator.serviceWorker.onmessage`. A converted background is a page, so it has no `clients` at all and the shim fabricates one over the emulated offscreen iframe.
+
+**Symptom.** The fabricated client answered the existence probe but discarded the message, so the caller's `await` on the port never settled. Nothing threw and the background console stayed clean, which made it read as a permanent hang rather than a failure. Live on Tampermonkey: it wraps a userscript's source in an object URL created offscreen, so every editor save spun on "Please wait..." and then reported a bogus "Unable to parse this!" once the message channel gave up.
+
+**Handling.** The fabricated client dispatches a real `message` event at the offscreen iframe's `navigator.serviceWorker` with the transferred ports attached, and falls back to a window message for offscreen documents that listen there instead.
+
+**Source.** `src/runtime/safari-compat-shim.js`, `3dd05f2`.
+
+---
+
 ## D. DNR & networking
 
 See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations and FAQ]] for the reporting.
@@ -197,15 +221,15 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, README "Limitations".
 
-### D2. `regexFilter`, limited regex subset silently dropped
+### D2. `regexFilter`, a narrower regex subset than Chrome's
 
-**Quirk.** Safari supports only a limited regex subset for DNR `regexFilter` and **silently drops** any rule it can't compile.
+**Quirk.** Safari compiles only a subset of the regex syntax Chrome accepts for a DNR `regexFilter`, and it reacts to a pattern it can't compile in two opposite ways. In a **static** ruleset it silently drops the offending rule. In a **dynamic** `update{Session,Dynamic}Rules` call it rejects the entire call, so one bad rule costs the extension every other rule in the batch.
 
-**Symptom.** Some blocking/redirect rules just don't apply in Safari, with no error.
+**Symptom.** Static: some blocking/redirect rules just don't apply, with no error. Dynamic: nothing in the batch applies and the rejection lands in the console. Live on Tampermonkey, which registers all of its `*.user.js` interception rules in one call and got back *"Rule with id 2 is invalid. `regexFilter` is not a supported regular expression"*, leaving userscript-URL detection dead outright.
 
-**Handling.** `applyDnr` counts `regexFilter` rules and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing.
+**Handling.** `applyDnr` counts `regexFilter` rules in static rulesets and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing. For the dynamic path the shim retries a rejected call rule by rule and keeps whatever Safari accepts; if nothing lands at all the original error still surfaces, so a wholly rejected update can't masquerade as success.
 
-**Source.** `src/manifest/dnr.ts` (`applyDnr`), `55d8b0e`, `78976ab`.
+**Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, `78976ab`, `479d518`.
 
 ### D3. Enabled rule count over Safari's limit
 
