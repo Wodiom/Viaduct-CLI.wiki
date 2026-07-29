@@ -30,16 +30,17 @@ None of this is a promise. A new version of the extension, or of Safari, can inv
 
 ---
 
-## Verified on the current build (1.8.x)
+## Verified on the current build (1.9.x)
 
 | Extension | Version | MV | Status | Exercised |
 |-----------|---------|----|--------|-----------|
 | **Dark Reader** | 4.9.128 | 3 | ✅ Working | Pages restyle dark, popup and its controls render, per-site toggles stick. |
 | **Claude in Chrome** | 1.0.80 | 3 | ✅ Working | Popup and side-panel toggle, including the `Cmd+E` open/close cycle that used to spawn a stray tab every other press (`4d1109a`). |
 | **TWP - Translate Web Pages** | 10.1.1 | 2 | ✅ Working | Toolbar button opens the real popup, page translation runs end to end. Took three fixes: the background crash and double content-script injection (`7247e8b`), the `setPopup` hijack that replaced its popup with a gray stub (`6f63db2`), and keeping content scripts on native messaging (`4010230`). |
+| **Cloaked - Privacy & Password Manager** | 3.6.2 | 3 | ⚠️ Partial | Popup renders, and clicking Log in opens a real Cloaked sign-in window with the extension listening on the other side. Testing stopped at the account wall, so anything behind the login (identity generation, autofill, one-time passwords) is unverified rather than known broken. Five fixes to get that far, every one of them cross-cutting: content scripts kept on native messaging (`4010230`), the relay Proxy that made Safari stop delivering content-script messages to extension pages (`8acef29`), a background page that reported FOREGROUND to its own dispatcher (`cd58700`), `windows.create` handing back a Window with no tabs (`7fd15e8`), and the inert `onHistoryStateUpdated` stub its page bridge waits on (`0949657`). |
 | **Tampermonkey** | 5.5.0 | 3 | ⚠️ Partial | Dashboard, settings and the editor all work, a userscript saves and persists, the version renders, and its registered runtime is now delivered to and evaluated on every page. **Userscripts still have no effect.** Tampermonkey builds its own script sandboxes: it publishes `content.js` and `page.js` through `chrome.userScripts`, where `content.js` installs a `pagejs` setter on a sandbox global of its own making and `page.js` is the assignment meant to trip it from inside that sandbox. Injecting both into the isolated world loads the runtime and wires nothing. Five viaduct bugs were fixed getting this far (`3403ff7`, `3dd05f2`, `479d518`, `937da18`, `62ec130`), all of which affected any extension shaped the same way. |
 
-Between them these three cover most of the pipeline: manifest transform, shim injection, message routing, action wiring, and the MV3 service-worker to background-page conversion.
+Between them these cover most of the pipeline: manifest transform, shim injection, message routing, action wiring, and the MV3 service-worker to background-page conversion.
 
 ---
 
