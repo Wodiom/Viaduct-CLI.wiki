@@ -144,6 +144,18 @@ precondition for believing any negative live result. Grant it from the toolbar i
 
 ---
 
+### A9. The service-worker-to-page conversion breaks "am I the background?" checks
+
+**Quirk.** Not Safari's doing, ours. MV3 bundles decide they are the background by the absence of `window`, because in Chrome the background is a service worker. `convertServiceWorkerToBackgroundPage` (A1) gives them a page, which has one, so the check answers no and the bundle concludes it is a content script.
+
+**Symptom.** Anything keyed off that identity misroutes in silence. Live: Cloaked - Privacy & Password Manager, built on crx-kit, whose dispatcher opens with `if (msg.to !== this.myEndpoint) return false`. Its background page reported FOREGROUND, so clicking Log in delivered `{to:"BACKGROUND", name:"openAuthUrl"}` to a listener that dropped it on the floor. No error anywhere, and the popup spun forever.
+
+**Handling.** `rewriteBackgroundContextChecks` rewrites the check to `true` in the staged sources, scoped to the files the manifest's own background loads, and only where the check directly produces a background-ish value (`"background"`, `"background_script"`, `"service_worker"`, and similar). That leaves a bundled library using the same idiom to pick a Node path alone, and leaves the identical detector inside the popup bundle answering "foreground", which it must.
+
+**Source.** `src/input/stage.ts` (`rewriteBackgroundContextChecks`), `src/convert.ts`; test `test/background-context-check.test.js`.
+
+---
+
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.
@@ -265,6 +277,34 @@ how Tampermonkey expects a browser to hand scripts to its sandboxes.
 
 **Source.** `src/runtime/safari-compat-shim.js`, `src/runtime/shim.ts`
 (`wireUserScriptsContentScript`), `62ec130`.
+
+---
+
+### C4. `windows.create` resolves a Window with no `tabs`
+
+**Quirk.** Chrome guarantees the Window resolved by `windows.create` carries its `tabs` array, unlike `windows.get` where it depends on the `populate` option. Safari leaves it undefined.
+
+**Symptom.** An extension that reads the new tab straight off the result treats it as a hard failure. Live: Cloaked's auth flow throws *"Created window has no tabs available"*, and because its popup has already called `window.close()`, the user sees a spinner vanish and no login window.
+
+**Handling.** `fill()` cannot cover this, the method exists on macOS and merely under-reports. The shim wraps it and backfills `tabs` from a `tabs.query` on the new window id, synthesizing a minimal tab when that query comes back empty, since callers index `tabs[0]` unconditionally and an empty array is as fatal as a missing one. It also retries without `type` when Safari refuses a window type it does not render.
+
+**Source.** `src/runtime/safari-compat-shim.js`; test `test/windows-create-tabs.test.js`.
+
+---
+
+### C5. `webNavigation.onHistoryStateUpdated` never fires, and the background sees no navigation events at all
+
+**Quirk.** Safari has no `onHistoryStateUpdated` or `onReferenceFragmentUpdated`. Worse, a converted background page appears to receive **no** navigation or tab events: with `<all_urls>` confirmed granted via `permissions.contains` and the E7 fix in place, `tabs.onUpdated` and `webNavigation.onCommitted` both stayed silent through a full page load and an in-page click, on the `chrome` and `browser` namespaces alike.
+
+**Symptom.** An inert backfilled event is indistinguishable from a real one that has not fired yet, so a bundle keying real work off SPA navigation stalls with nothing logged. Live: Cloaked installs its page-to-extension bridge from `onHistoryStateUpdated` on my.cloaked.com, a Vue app, so after login the dashboard's `postMessage` had no listener.
+
+**Handling, and its limits.** The shim replaces the inert stubs with live events fed from two sources: content scripts announce their URL on every injection, and `tabs.onUpdated` stays wired for hosts that do deliver it. The background holds the per-tab baseline and decides what changed, because the sender cannot: Safari re-injects content scripts on same-document navigations and gives each injection a fresh isolated world, so neither a closure nor a `window` property survives to be compared against.
+
+**This is not confirmed working.** No live firing has been observed end to end. The most likely remaining cause is the non-persistent background being suspended between navigations and losing the baseline. Treat SPA navigation as an open gap until someone sees the event fire, and do not cite this entry as evidence that it works.
+
+**Read A8 first.** Every negative result here is only as good as the host-access grant behind it, and the grant resets on every `--install`.
+
+**Source.** `src/runtime/safari-compat-shim.js`; tests `test/history-state-updated.test.js`, `test/history-nav-content-script.test.js`.
 
 ---
 
@@ -396,9 +436,27 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 
 **Symptom.** A converted extension whose content script sends a message to its background and waits for the reply hangs with no error (live: TWP - Translate Web Pages, whose page translator sends `{action:"translateHTML"}` and awaits the response, so no page ever translated). The extension pages still work, only the content-to-background path is dead.
 
-**Handling.** The relay block bails out at the top when `location.protocol` is not an extension scheme, so a content script keeps its native, unwrapped runtime and uses Safari's native transport. For the same reason the compat shim is no longer prepended to an MV2 `background.scripts` list, wrapping the background's own runtime broke the native content-to-background delivery it needs to receive. The relay stays scoped to the extension pages (popover, panel, options) that actually need it. This matches the pre-relay builds, which never wrapped either context.
+**Handling.** The relay block bails out at the top when `location.protocol` is not an extension scheme, so a content script keeps its native, unwrapped runtime and uses Safari's native transport. For the same reason the compat shim is no longer prepended to an MV2 `background.scripts` list, wrapping the background's own runtime broke the native content-to-background delivery it needs to receive.
+
+Scoping the relay to extension pages was not enough, because **the background is an extension page**. Wrapping it there broke the same inbound path from the other end, and did so for every MV3 conversion: see E7.
 
 **Source.** `src/runtime/safari-compat-shim.js` (relay IIFE `location.protocol` guard), `src/manifest/manifest.ts` (no MV2 `background.scripts` injection); tests `test/sendmessage-relay-scope.test.js`, `test/mv2-background-shim.test.js`.
+
+---
+
+### E7. Swapping an extension page's global api object stops all message delivery to it
+
+**Quirk.** Replacing an extension page's global `chrome`/`browser` with a `Proxy` makes Safari stop delivering content-script messages to that page entirely. It is not a registration problem: a listener attached to the pristine native `runtime.onMessage` **before** the swap stops receiving too, so Safari resolves deliverability against the page's current global at dispatch time. Replacing `runtime.onMessage` in place fails identically, so the event object's identity matters just as much as the global's. Wrapping that event's `addListener` is fine.
+
+**Symptom.** Every converted MV3 extension whose content scripts message the background, silently. Nothing throws, nothing logs, and extension-page messaging keeps working, so the popup behaves perfectly while the content-script path is dead. Live: Cloaked - Privacy & Password Manager, whose login tokens are read from the page by a content script and sent to the background, so signing in could never complete.
+
+**Handling.** The relay no longer swaps the global on extension pages. It wraps `runtime.onMessage.addListener` in place to record listeners, and overrides `runtime.sendMessage` in place, leaving both the global and the event object untouched. Where a host refuses the in-place patch it falls back to the old swap, since a page with no relay is worse than one with degraded native delivery. Content scripts keep the swap: it is harmless there and carries the `runtime.id` spoof (B2), which an in-place patch cannot apply to a frozen slot.
+
+**Cost.** On extension pages where the in-place patch succeeds, `runtime.id` is no longer spoofed. That affects native-host install matching only.
+
+**How it was found.** Six converted builds of a three-file probe extension, differing one variable at a time: no shim, polyfill only, shim in the content script only, shim in the background with the swap disabled, and the full shim. Only the builds that swapped the background's global were silent. A unit test now pins both identities, `test/extension-page-api-identity.test.js`, because nothing about this failure is observable from inside the extension.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`applyRelay`, `captureListeners`).
 
 ---
 
