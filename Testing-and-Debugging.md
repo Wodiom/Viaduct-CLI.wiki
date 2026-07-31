@@ -138,6 +138,24 @@ When a converted extension misbehaves **in Safari**, the failure is usually a Sa
 
 8. **After the session, write it up.** Record a per-extension report and keep the `README.md` status table current (see below).
 
+### When you can't get at the background console
+
+Step 2 assumes Develop → Web Extension Background Content opens the page you want. Sometimes it doesn't, and a tester who is not sitting next to you will often end up pasting the popup's console instead without either of you noticing: the giveaway is filenames, popup bundles in the output when you asked for the background. Run `location.href` in any inspector to confirm which context you are in before trusting a word of it.
+
+The way through is to stop needing the console. Prepend a probe to the extension's **own** background bundle in a copy of the unpacked input, buffer what it sees in an array, and write that array to `chrome.storage.local` after every entry. Convert that copy instead of the original. Then read the log from whatever console you *can* reach, including the popup's:
+
+```js
+chrome.storage.local.get("__viaductBootLog", r => {
+  const log = r.__viaductBootLog || [];
+  const t0 = log.length ? log[0].t : 0;
+  console.log(log.map(e => `+${e.t - t0}ms ${e.kind}: ${e.info}`).join("\n"));
+});
+```
+
+Timestamps relative to the first entry are what make it worth the trouble, because they place the failure against the background's own boot. Honey's diagnosis turned on three readings of exactly that shape: the bundle ran to completion in 56 ms and threw nothing, so a suspected boot abort was dead; the popup's messages arrived 1.7 s later and were all rejected by one listener returning false, which named the guard; and the tab events the extension was waiting on were registered at 28 ms and never fired once, which named the quirk. Worth wrapping in the probe, all cheap: `window.onerror` and `unhandledrejection`, every `runtime.onMessage` listener the bundle registers along with what it returns and answers, and the `addListener` calls themselves so a silent event is distinguishable from a missing one.
+
+This is `__C2S_DEBUG__`'s trick pointed at the extension rather than the shim, and the same rule applies: the probe lives in a scratch copy of the input and never in a commit.
+
 ---
 
 ## When each attempt costs someone a reinstall

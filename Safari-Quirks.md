@@ -183,10 +183,28 @@ Safari serves an extension from a **different per-install origin** than Chrome: 
 **Handling.** Several coordinated fixes:
 - `rewriteRuntimeIdUrlMatchers` **strips the `runtime.id +` prefix** from port-routing matchers in staged source, making the matcher host-agnostic and query-tolerant (`cc611a3`, `362feb9`).
 - The shim rewrites/normalizes `chrome.runtime.id` toward the UUID host where needed (`362feb9`).
-- `senderWithFixedUrl` / `lowerHost` **lowercase** the `scheme://authority` prefix of `sender.url` so host comparisons against `runtime.id` match (Safari's host casing differs), leaving the case-sensitive path untouched (`e90a45f`).
-- `?tabId` query strings are **stripped** from the popup's `sender.url` so a matcher with a trailing anchor still matches (`49c41cb`).
+- `senderWithFixedUrl` **strips the query and fragment** from a `sender.url` on our own origin, so an allow-list built from `getURL(path)` still matches (`49c41cb`, `11a00b4` for the storage relay's own sender).
 
-**Source.** `src/convert.ts` (`rewriteRuntimeIdUrlMatchers`), `src/runtime/safari-compat-shim.js` (`lowerHost`, `senderWithFixedUrl`), `362feb9`, `e90a45f`, `cc611a3`, `49c41cb`, `26605b7`.
+A fourth fix used to live here: `lowerHost` lowercased the `scheme://authority` of `sender.url` so a comparison against `runtime.id` matched (`e90a45f`). The port-clone machinery that carried it went away in `43047af` once the conversion-time matcher rewrite covered the same ground, and the leftover half of it caused B4. Nothing lowercases `sender.url` now.
+
+**Source.** `src/convert.ts` (`rewriteRuntimeIdUrlMatchers`), `src/runtime/safari-compat-shim.js` (`senderWithFixedUrl`), `362feb9`, `e90a45f`, `43047af`, `cc611a3`, `49c41cb`, `26605b7`, `11a00b4`.
+
+### B4. The extension UUID's case is not the same in every API
+
+**Quirk.** Safari reports the per-install UUID **uppercase** in `getURL()`, `location.href` and `sender.url`, and **lowercase** in `sender.origin`. Bundles compare `getURL`'s output against both of those, so no single case satisfies everyone:
+
+```js
+sender.origin === chrome.runtime.getURL("").slice(0, -1)      // uBlock
+window.location.href.includes(getExtensionURL("/"))           // Honey
+```
+
+Resource loading pins one end of it down: Safari's resource server is case-sensitive on the host, so a lowercased `fetch(getURL("manifest.json"))` 404s with "TypeError: Load failed" and takes the background's init with it (live on Grammarly).
+
+**Symptom.** Whichever side loses the comparison fails silently. viaduct lowercased the host for the empty and root args only (`getURL("")`, `getURL("/")`) and kept Safari's real case for resource paths, which satisfied uBlock's origin check and broke Honey's page check. Honey's popup uses that check to decide whether it is the popover; with it false the popup treated its own href as the current page URL, sent every message without a `data.tabId`, and its background rejects those on the first line. Blank popup, no error on either side.
+
+**Handling.** `getURL` returns Safari's real case for every argument, and the odd one out is fixed on the receiving end instead: `senderWithFixedUrl` aligns `sender.origin` to `getURL("")` on the clone it already hands listeners. In-place mutation does not stick, because Safari's sender is an exotic getter returning a fresh object per read, but the clone's does.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`patchGetURL`, `senderWithFixedUrl`), `bf014e0`; test `test/geturl-host-case.test.js`.
 
 ### B3. `use_dynamic_url` on web-accessible resources
 
@@ -305,6 +323,25 @@ how Tampermonkey expects a browser to hand scripts to its sandboxes.
 **Read A8 first.** Every negative result here is only as good as the host-access grant behind it, and the grant resets on every `--install`.
 
 **Source.** `src/runtime/safari-compat-shim.js`; tests `test/history-state-updated.test.js`, `test/history-nav-content-script.test.js`.
+
+### C6. `tabs.onActivated` never fires in a converted background page
+
+**Quirk.** A background page can register `tabs.onActivated` and `windows.onFocusChanged` and receive neither. Probed live on Honey with logging wrapped around the event registrations themselves: both listeners are in place 28 ms into boot, the user clicks between three tabs, and the log records the registrations and then nothing, while the same background instance is demonstrably alive and answering popup messages 8.7 s later. This is C5's silence, in the one place it costs the most.
+
+**Symptom.** An extension that keeps "the selected tab" in a variable fed only by those events never learns one. Honey's background is exactly that shape:
+
+```js
+chrome.tabs.onActivated.addListener(e => { selectedTabId = e.tabId; … });
+function getSelectedTab(){ return tabs.get(selectedTabId) }
+```
+
+Its popup asks for the selected tab as it opens, the background calls `tabs.get(undefined)`, and Safari answers *"Invalid call to tabs.get(). The 'tabID' value is invalid, because a number is expected."* The popup gets no tab id, every message it sends afterwards is rejected by the background's own `tabId` guard, and it renders empty with nothing in either console but the downstream error.
+
+Restarts make it worse rather than better. Safari rebuilds the background constantly, and a freshly woken one has missed every activation there ever was, so waiting or switching tabs does not recover it.
+
+**Handling.** The shim polls the active tab in the background while something is listening and dispatches `onActivated` when it changes. The first poll always dispatches, which is the part that fixes Honey: a woken background needs to be told where it is, not just what changed since. Polling starts only when a listener registers, and one real `onActivated` firing stops it permanently, so a Safari that starts delivering the event does not produce two of everything.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`emulateTabActivation`), `7b1b69a`; test `test/tab-activation-emulation.test.js`.
 
 ---
 
@@ -492,7 +529,9 @@ See [[Runtime Shim]] for the injected sizing/theme/download logic.
 
 **Handling.** `injectPopupSizing` injects a sizing style so the popup opens at usable dimensions. Critically it's a **floor only** (auto-sizes to fit content, never overrides the app's own explicit size, `fb05734`), and side-panel popups additionally get an **explicit height** so a `100%` layout fills (`bf77318`). Earlier iterations moved from a fixed box to fit-content that survives app CSS (`0601904`).
 
-**Source.** `src/runtime/shim.ts` (`injectPopupSizing`), `0601904`, `fb05734`, `bf77318` (and `b33698a` for full-page sizing).
+A side panel opened this way also arrives without the `?tabId=<n>` query a panel page expects, so the shim resolves the active tab and writes the param in with `replaceState`. That runs for **side panels only** (`064812b`). It used to run for plain action popups as well, where Chrome puts no query either, and the invented one broke every bundle that compares its own `location.href` against `getURL()`: Honey picks its message service that way and its popup went blank, and it is also where Dark Reader's popup got the `?tabId` that B2 strips back off.
+
+**Source.** `src/runtime/shim.ts` (`injectPopupSizing`), `src/runtime/safari-compat-shim.js` (the panel-doc block), `0601904`, `fb05734`, `bf77318`, `064812b` (and `b33698a` for full-page sizing); test `test/popup-tabid-query.test.js`.
 
 ### F4. `contextMenus` `ftp://` patterns
 

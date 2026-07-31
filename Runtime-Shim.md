@@ -89,10 +89,11 @@ The file is organized as a long series of `// chrome.<api> — …` sections. Ea
 | API | What the shim does | Safari reason |
 | --- | --- | --- |
 | `chrome` alias | Publishes `chrome` = `browser` when absent, before anything else | `chrome` often undefined on Safari → `"chrome is not defined"` |
-| `runtime.getURL` | Wraps it: lowercases host **only** for root/empty args (origin derivation), keeps real case for resource paths | Safari casing is inconsistent (UPPER in `getURL`/`sender.url`, lower in `sender.origin`) and its resource server is case-**sensitive** |
+| `runtime.getURL` | Wraps it so a falsy or relative arg still yields an absolute base; keeps Safari's real host case for **every** arg | `getURL("")` returns `""`/undefined on Safari, crashing `getURL("").slice(…)` (uBlock). The case is left alone because the resource server is case-**sensitive** and because `location.href` and `sender.url` carry the same case; `sender.origin`, the one API that disagrees, is aligned on the sender instead (B4) |
 | `runtime.id` | Overridden to the UUID host derived from `getURL("")` | Safari reports the App-Extension **bundle id**, not the URL-host UUID; breaks `new RegExp(runtime.id + "…").test(sender.url)` port routing |
 | `runtime.connect` | Queues/retries until `onConnect` is live, then flushes; wraps thrown "no onConnect listeners" into a proxy port | Safari throws synchronously when the non-persistent background is suspended at connect() time |
-| `runtime.onConnect` / `onMessage` | Wrapped to normalize `sender.url` host case and strip `?tabId` query | Case mismatch and popup `?tabId` break exact `sender.url` allow-listing |
+| `runtime.onConnect` / `onMessage` | Wrapped to hand listeners a normalized sender: query and fragment stripped from `sender.url`, `sender.origin` aligned to `getURL("")`'s case | Exact `sender.url` allow-listing breaks on a query (Dark Reader), and `sender.origin === getURL("").slice(0,-1)` breaks on the case (uBlock) |
+| `tabs.onActivated` | Emulated in the background by polling the active tab while something is listening; stands down permanently if a native event ever fires | Safari delivers no tab or window events to a converted background page, so an extension caching "the selected tab" from them never learns one (Honey) |
 | `runtime.sendNativeMessage` / `connectNative` | Re-implemented on Safari's native-messaging handler (see native bridge) | Safari has no host launcher but routes `sendNativeMessage` to the containing app |
 | `runtime` stragglers | `requestUpdateCheck`, `setUninstallURL`, `getPlatformInfo` (reports mac/arm64), `getContexts`, `getBackgroundPage` | Missing members throw at module-eval |
 | `runtime.onMessageExternal` / `onConnectExternal` | Inert event stubs if absent | Read at module-eval by e.g. Requestly |
@@ -144,15 +145,17 @@ This is the densest and most-iterated part of the file, because Safari's port-ro
 **Problem.** On Chrome, `chrome.runtime.id` equals the extension-URL host, and bundles route their privileged ports with matchers like `new RegExp(chrome.runtime.id + "/src/popup.html").test(sender.url)` (Grammarly), or gate privileged messages with `sender.origin === getURL('').slice(0,-1)`. On Safari:
 
 - `runtime.id` is the **App-Extension bundle id** (e.g. `"com.viaduct.Foo.Extension (TEAMID)"`, even contains regex metachars), while the URL host is a per-install **UUID**. The regex can never match → the popup port is judged "unknown", never stored, the background posts no reply → the popup hangs.
-- The UUID's **case differs** across APIs (UPPER in `getURL`/`sender.url`, lower in `sender.origin`), so an origin equality is always false.
-- Popup `sender.url` carries a `?tabId=<n>` query that `getURL(path)` never has, so exact-match allow-lists (Dark Reader) fail.
+- The UUID's **case differs** across APIs (UPPER in `getURL`, `location.href` and `sender.url`, lower in `sender.origin`), so an origin equality is always false. See [[Safari Quirks]] B4 for why the fix belongs on the sender rather than on `getURL`.
+- A `sender.url` can carry a query that `getURL(path)` never has, so exact-match allow-lists (Dark Reader) fail. The `?tabId=<n>` behind that one is viaduct's own: the shim writes it into a side panel's URL because Safari opens the panel as a popover without it. It used to write it into plain action popups too, which is what put it on Dark Reader's popup in the first place.
 
 **Fix chain** (each a separate commit, because each was found live against a different real extension):
 
 - `362feb9`, rewrite `runtime.id` to the UUID host taken from `getURL("")` (where the frozen slot allows it via the mutable clone).
 - `cc611a3`, because `runtime.id` is often a **frozen exotic slot the shim genuinely cannot replace**, this is *also* fixed at conversion time: `rewriteRuntimeIdUrlMatchers` in `stage.ts` strips the `runtime.id +` prefix from port matchers so they become host-agnostic. (The shim's own comment documents that it can't win against the frozen slot and defers to this.)
-- `e90a45f`, `wrapOnConnect`/`wrapOnMessage` **lowercase `sender.url`'s host** so both sides of the routing regex agree.
-- `49c41cb`, strip the `?tabId` query from popup `sender.url`.
+- `e90a45f`, `wrapOnConnect`/`wrapOnMessage` **lowercase `sender.url`'s host** so both sides of the routing regex agree. Reverted with the port-clone machinery in `43047af`; the matcher rewrite above had made it redundant.
+- `49c41cb`, strip the `?tabId` query from popup `sender.url`, and `11a00b4` for the storage relay, which builds its sender out of `location.href` and so needed the same rule on a second path.
+- `064812b`, stop injecting `?tabId` into an action popup's URL at all. Only a real side panel gets it now, which removes the cause rather than the symptom. Honey reads its own href to decide whether it is the popover and to pick a message service, and the injected query made both answers wrong.
+- `bf014e0`, hand back Safari's real host case from `getURL` for every argument and align `sender.origin` to it on the clone, instead of lowercasing the root args.
 - `7c39c87`, forward cloned-port methods **bound to the real port** so Safari's internal brand-check on the port object still passes.
 - `26605b7`, route content-script messages and XHR through the correct paths.
 
