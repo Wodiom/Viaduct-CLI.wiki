@@ -115,7 +115,7 @@ viaduct --doctor
 
 Expected for **ad-hoc (unsigned) builds**. Without `--team`, Safari only loads the extension while **"Allow Unsigned Extensions"** (Develop menu) is on, and that toggle **resets every time Safari restarts**. With `--install`, viaduct sets the toggle and bounces Safari for you (pass `--no-safari-restart` to skip the bounce).
 
-For persistence across restarts, **team-sign it**: `--team` (or `--team auto`, or plain `--install`, which auto-detects your Team ID from Xcode). A team-signed build loads without the unsigned toggle and survives quitting Safari. See **[[Build and Install]]**.
+For persistence across restarts, **team-sign it**: `--team` (or `--team auto`, or plain `--install`, which auto-detects your Team ID from Xcode or your signing certificate). A team-signed build loads without the unsigned toggle and survives quitting Safari. See **[[Build and Install]]**.
 
 ### My toolbar button does nothing in Safari.
 
@@ -158,7 +158,7 @@ Then in Safari: Settings → Developer → enable "Allow Unsigned Extensions", t
 
 ### Free vs. paid Apple account, what's the difference for persistence?
 
-A **free personal Apple team** works, but its provisioning profile **expires about every 7 days**: just re-run the command to re-sign. A **paid Apple Developer Program** account lasts **about a year**. Auto-detection reads the team Xcode cached (`IDEProvisioningTeamByIdentifier`); if no team is signed into Xcode, the build falls back to ad-hoc signing.
+A **free personal Apple team** works, but its provisioning profile **expires about every 7 days**: just re-run the command to re-sign. A **paid Apple Developer Program** account lasts **about a year**. Auto-detection reads the team Xcode cached (`IDEProvisioningTeamByIdentifier`), then falls back to the codesigning identity in your keychain; only when neither has a team does the build drop to ad-hoc signing.
 
 ---
 
