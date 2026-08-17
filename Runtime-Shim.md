@@ -114,7 +114,7 @@ The file is organized as a long series of `// chrome.<api> — …` sections. Ea
 | `windows` | Backfills omitted events (e.g. `onBoundsChanged`) | Some events missing → module-eval throw |
 | `devtools` | Inert `panels`/`inspectedWindow`/`network` + `ExtensionSidebarPane` stub | `devtools_page` extensions throw on load |
 | `app` | `isInstalled`/`getDetails` legacy probe | Hosted-app probe reads throw |
-| `cookies` | `onChanged` guarded against Safari null events; empty fallbacks; used by the auth proxy | Present but without `onChanged` |
+| `cookies` | `onChanged` guarded against Safari null events; `get` re-resolved through `getAll` so a name shared across nested domains returns the cookie the request will carry; empty fallbacks; used by the auth proxy | Present but without `onChanged`, and `get` picks a different cookie than the network stack sends ([[Safari Quirks]] E8) |
 | `permissions` | Reports all manifest-declared permissions/hosts as granted | Safari grants them up front |
 | `webRequest` | Backfills events; filters listener URLs to watchable schemes | Observation-only on macOS; native `addListener` throws on exotic scheme filters |
 | `declarativeContent` | Matcher constructors stubbed | Constructed at module-eval |
@@ -171,6 +171,19 @@ That relay is only correct on extension pages. A content script must stay on Saf
 - A content script's `storage.local` is a different partition from the background's, so a relayed request written on the page side is never visible to the background at all. The relay cannot cross that boundary.
 
 So the relay block bails out at the top when `location.protocol` is not an extension scheme, leaving a content script's `chrome`/`browser` untouched. For the same reason the compat shim is **not** prepended to an MV2 `background.scripts` list (`Manifest-Transform`): wrapping the background's own runtime breaks the native content-to-background delivery it is supposed to receive. The pre-relay builds never wrapped either context and worked; the relay is scoped back to the extension pages that actually need it. Live case: TWP - Translate Web Pages, whose page translator sends `{action:"translateHTML"}` from a content script and awaits the reply, went dead until both carve-outs were in place. Source: `src/runtime/safari-compat-shim.js` (relay IIFE `location.protocol` guard), `src/manifest/manifest.ts` (no MV2 background injection); tests `test/sendmessage-relay-scope.test.js`, `test/mv2-background-shim.test.js`.
+
+#### `navigator.serviceWorker` in an extension page, and the port tunnel behind it
+
+On Chrome the MV3 background is a service worker registered against the extension origin, so `navigator.serviceWorker` inside an extension page is a live handle on the background. Sites use it as the documented web-page ↔ background channel: the page hands an extension-origin iframe a `MessagePort` with `window.postMessage`, and the iframe forwards it on with `(await navigator.serviceWorker.ready).active.postMessage(msg, [port])`. viaduct converts the worker into a background page, so nothing is registered for the origin: `ready` never settles, `controller` is null, `getRegistrations()` is empty, and the awaiting bundle stops there with no error anywhere. See [[Safari Quirks]] C7 for the measurements and the live case (Kondo).
+
+The shim emulates the container in extension pages only — content scripts keep the web page's real registration, and a page that genuinely has a `controller` is left alone — and tunnels the traffic to the background over a `runtime.connect` port named `__c2sSwBridge`:
+
+- `ready` resolves immediately with a registration stub whose `active`/`controller` is a worker stub. Resolving early is safe because a `postMessage` buffers behind the wrapped `connect()` while a suspended background wakes.
+- Transferred `MessagePort`s cannot cross a runtime port, so each one is bridged by id: the page side forwards its `onmessage` traffic as `{t:"port", pid, data}`, and the background side re-materializes a **real** `MessagePort` from a `MessageChannel` it owns, so `event.ports[0]` behaves like the port Chrome would have delivered.
+- The background gets a real `message` event carrying those ports, plus two own properties a service-worker handler expects and `MessageEvent` doesn't have: `source` (whose `postMessage` answers back down the tunnel and is dispatched on the page's `navigator.serviceWorker`) and a no-op `waitUntil`.
+- The background side ignores a replayed `seq`, because the connect proxy above can re-flush a queued send onto more than one native port.
+
+Unlike the offscreen client in [[Safari Quirks]] C2, this cannot hand the port object straight to the background realm: an extension page embedded in a web page runs in the web content process, where `extension.getBackgroundPage()` returns null. The cost of the tunnel is fidelity — payloads cross as runtime-message JSON rather than a structured clone, so Blobs, ArrayBuffers and Dates do not survive.
 
 ### Storage
 

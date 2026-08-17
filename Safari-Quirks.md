@@ -345,6 +345,18 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 
 ---
 
+### C7. An extension page's `navigator.serviceWorker` has no registration, so `ready` never settles
+
+**Quirk.** Chrome registers an MV3 background service worker against the extension origin, which makes `navigator.serviceWorker` inside an extension PAGE a live handle on the background. That is the basis of the documented web-page ↔ background channel: the page hands an extension-origin iframe a `MessagePort` with `window.postMessage`, and the iframe forwards it on with `(await navigator.serviceWorker.ready).active.postMessage(msg, [port])`. viaduct converts the worker into a background page, so the extension origin has no service-worker registration at all. Measured in a converted extension page on Safari 26: `getRegistrations()` → `[]`, `controller` → `null`, and `ready` stays pending indefinitely (still unsettled after 6 s).
+
+**Symptom.** The `await` never returns. Nothing throws, no console anywhere shows an error, and the extension looks installed and enabled while doing absolutely nothing. Live on Kondo, whose web app (`app.trykondo.com`) talks to the extension only through that port: the site loaded, sign-in worked, and the extension never answered a single request, so the app sat empty. The toolbar popup looked equally broken for an unrelated reason — Kondo's popup is a redirect (`window.open(app) ; window.close()`), and Safari's popover cannot be closed by script (A5), so it lingers as an empty grey panel even though the tab does open.
+
+**Handling.** The shim emulates the container in extension pages — `ready` resolves with a registration whose `active`/`controller` is a worker stub — and tunnels `postMessage` to the background over a `runtime.connect` port. The tunnel is the only transport available here: an extension page embedded in a web page runs in the *web content* process, where `extension.getBackgroundPage()` returns `null` (measured: still null after 11 s with a port held open), so the port object cannot be handed across realms the way C2's offscreen client does it. A `MessagePort` cannot cross a runtime port either, so each transferred port is bridged: its traffic travels as ordinary port messages and the background side re-materializes a real `MessagePort` from a `MessageChannel` it owns, then dispatches a `message` event carrying it, plus a `source` that answers back down the tunnel and a no-op `waitUntil`. Consequences worth knowing: payloads cross as runtime-message JSON, not a structured clone (no Blob/ArrayBuffer/Date fidelity), and a page that really is controlled by a worker is left alone.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the `__c2sSwBridge` block); test `test/sw-message-bridge.test.js`.
+
+---
+
 ## D. DNR & networking
 
 See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations and FAQ]] for the reporting.
@@ -494,6 +506,18 @@ Scoping the relay to extension pages was not enough, because **the background is
 **How it was found.** Six converted builds of a three-file probe extension, differing one variable at a time: no shim, polyfill only, shim in the content script only, shim in the background with the swap disabled, and the full shim. Only the builds that swapped the background's global were silent. A unit test now pins both identities, `test/extension-page-api-identity.test.js`, because nothing about this failure is observable from inside the extension.
 
 **Source.** `src/runtime/safari-compat-shim.js` (`applyRelay`, `captureListeners`).
+
+---
+
+### E8. `cookies.get` answers with a different cookie than the request will send
+
+**Quirk.** When two cookies share a name on nested domains, Safari's `cookies.get({name, url})` can hand back the parent-domain one while the network stack sends the host one first. Chrome breaks that tie by longest path, then earliest creation time, which returns the site's own cookie; Safari exposes no creation time and picks differently.
+
+**Symptom.** An extension reads a session value and then makes a request that carries a *different* value for the same cookie, so the server rejects its own token. Live on Kondo: LinkedIn's real `JSESSIONID` lives on `.www.linkedin.com`, and Kondo mints a placeholder one on `.linkedin.com` whenever it can't find a session (which is what happens the first time it runs before LinkedIn has been opened in Safari). From then on `cookies.get({name:"JSESSIONID", url:"https://www.linkedin.com/"})` returned the placeholder, every voyager call went out with a `Csrf-Token` contradicting its own `Cookie` header, and LinkedIn answered `403 CSRF check failed` — permanently, because the junk cookie outlives the session that caused it. Verified from Kondo's own error payload: two `JSESSIONID` cookies in the jar, `.www.linkedin.com = "ajax:-5864878726027283640"` and `.linkedin.com = "ajax:69910599375289214683"`, and the token sent was the second.
+
+**Handling.** The shim wraps `cookies.get` to re-resolve through `getAll({url, name})` and, when more than one candidate comes back, return the one the server will see first (RFC 6265 order: longest path, then the most specific domain). A single candidate, an incomplete query, or a host whose `getAll` isn't promise-based falls straight through to the native `get`, so nothing changes where there was nothing to disambiguate.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the `cookies.get` order wrap); test `test/cookies-get-precedence.test.js`.
 
 ---
 
