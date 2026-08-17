@@ -1,12 +1,21 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.9.1**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.10.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.10.0, 2026-08-17
+
+**Theme: two Safari behaviors that silently swallow an extension's requests for its own files, and a signing path that stopped taking its own output on trust.**
+
+- Lowercase the host on the empty `getURL("")` only. Safari serves `getURL("")` with an uppercase UUID host and reports every origin (`sender.origin`, `new URL().origin`, `location.origin`) lowercase, and bundles gate on both idioms. v1.9.1 aligned `sender.origin` up to `getURL`'s case for uBlock's `sender.origin === getURL("").slice(0,-1)`, which broke the mirror-image check: LastPass's background accepts its popup's initialize message only when `new URL(sender.url).origin === sender.origin`, always lowercase, so it never matched and the popup sat on its loading splash. Resource paths keep Safari's real case, since the resource server is case-sensitive on the host and a lowercased `fetch(getURL("manifest.json"))` 404s, and Honey and Dark Reader match `location.href` against `getURL("/…")`. The sender-origin rewrite becomes a no-op (`929c2ca`), see [[Safari Quirks]].
+- Rewrite the scheme on `chrome-extension://__MSG_@@extension_id__/…`. That is how a bundle reaches its own files from CSS, and Safari substitutes the per-install UUID for the placeholder while leaving the scheme alone, so the request leaves an https page as `chrome-extension://<uuid>/…` and WebKit blocks it: "requested insecure content … must be served over HTTPS". Cloaked's `content.css` lost 18 webfonts on every injection into my.cloaked.com, which is also what buried its console. `CHROME_SCHEME_RE` skips these and has to, because its host guard cannot separate a placeholder from a real id and a concrete-host URL may be an OAuth `redirect_uri` registered with a provider; a placeholder host never is, since nothing outside the browser resolves it. `walkScripts` takes an extension list now, so this pass reaches CSS and HTML that the script-only rewrites never opened (`053e525`), see [[Conversion Pipeline]] and [[Safari Quirks]].
+- Verify the signature instead of trusting team detection. Detection only predicts how a build will be signed; when it came up empty the build fell back to ad-hoc behind a single warning line, so the extension installed, worked, and disappeared on the next Safari quit. The signature is now read off the built `.appex` with `codesign -dvv` and held to what the run asked for, so no certificate, a stale copy of the tool, or xcodebuild dropping the identity all surface the same way. **Behavior change:** a run that asked for a team (`--team <id>`, `--team auto`, or plain `--install`) and produced an ad-hoc bundle exits non-zero, and not behind `--verify` — a build that ignored the signing it was told to use did not do what was asked, the same as an install that does not land. Builds with no `--team` are untouched (`f24972c`, tests in `118c327`), see [[Build and Install]].
+- Corrected the help text and README, which still described Xcode's preference cache as the only source of a team id after the keychain fallback landed in v1.9.0 (`f24972c`).
 
 ## v1.9.1, 2026-07-31
 
