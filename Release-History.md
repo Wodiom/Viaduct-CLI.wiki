@@ -1,12 +1,20 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.10.2**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.10.3**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.10.3, 2026-08-18
+
+**Theme: the team detection widened in 1.10.2, checked against the Xcode versions other people actually run rather than the one on this machine.**
+
+- Read `ApplicationIdentifierPrefix` out of a provisioning profile. Profiles only grew a `TeamIdentifier` key around Xcode 6; older ones carry the same id under the earlier key, and the profile source skipped them entirely (`e0fba1a`).
+- Accept `Developer ID Application` and `3rd Party Mac Developer Application` identities. The keychain lookup took development and distribution certificates only, so a paid account that has never created a development certificate, which is every account that only ships notarized releases, read as "no Apple account" for the same reason as [#14](https://github.com/magicelk235/Viaduct-CLI/issues/14). The team id lives in the same subject `OU` on all of them. Development identities still win when both are present, since that is what the build asks for (`e0fba1a`).
+- The detection tests were rewritten to run against stub `defaults` / `security` / `openssl` binaries and a temp `HOME`, so they assert real behavior on any machine instead of skipping when the keychain has no identity. Twelve shapes are covered: both preference keys, both preference domains, quoted ids, both profile directories, three profile key layouts, and five certificate names (`e0fba1a`).
 
 ## v1.10.2, 2026-08-18
 
