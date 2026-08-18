@@ -158,7 +158,13 @@ Then in Safari: Settings → Developer → enable "Allow Unsigned Extensions", t
 
 ### Free vs. paid Apple account, what's the difference for persistence?
 
-A **free personal Apple team** works, but its provisioning profile **expires about every 7 days**: just re-run the command to re-sign. A **paid Apple Developer Program** account lasts **about a year**. Auto-detection reads the team Xcode cached (`IDEProvisioningTeamByIdentifier`), then falls back to the codesigning identity in your keychain; only when neither has a team does the build drop to ad-hoc signing.
+A **free personal Apple team** works, but its provisioning profile **expires about every 7 days**: just re-run the command to re-sign. A **paid Apple Developer Program** account lasts **about a year**. Auto-detection reads the team Xcode cached (`IDEProvisioningTeamByIdentifier` / `IDEProvisioningTeams`, in both the `com.apple.dt.Xcode` and `com.apple.dt.xcodebuild` domains), then any provisioning profile on disk, then the codesigning identity in your keychain; only when none of them has a team does the build drop to ad-hoc signing.
+
+### I signed in to Xcode but viaduct still says "No Apple team found".
+
+Xcode caches the team id only after it has provisioned something, and it does not create a development certificate until the first signed build, so a freshly added account can leave every on-disk source empty. Open Xcode → Settings → Accounts, select the account, **Manage Certificates → + → Apple Development**; that writes both the certificate and the cached team, and the next run detects it. Or skip detection entirely and pass the id: `--team <TEAMID>`, from developer.apple.com → Account → Membership details.
+
+Until a team is found the run still completes — it warns, falls back to ad-hoc, and exits `0`. Only a team that reached `xcodebuild` and came out ad-hoc anyway is a failure.
 
 ---
 

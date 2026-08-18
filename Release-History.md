@@ -1,12 +1,20 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.10.1**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.10.2**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.10.2, 2026-08-18
+
+**Theme: a `--team auto` run that did everything right, told the user it had failed, and pointed them at a fix they had already applied ([#14](https://github.com/magicelk235/Viaduct-CLI/issues/14)).**
+
+- Stop failing the run for the ad-hoc fallback it announced itself. `--team auto` and plain `--install` mean "team-sign if a team is available", and when none was found the CLI said so up front and fell back. The signature check added in 1.10.0 then read the resulting ad-hoc bundle, decided team signing had been requested and not delivered, and exited `1` with *"sign in to Xcode"*, which is what the reporter had already done. The expectation is now what actually reached `xcodebuild`, not what was typed on the command line: a concrete team that came out ad-hoc still fails, since the build ignored the signing it was told to use, but an announced fallback is a warning and exits `0`. An unsigned bundle fails either way, because the fallback promises ad-hoc signing rather than no signature (`a87574a`).
+- Detect the team from more than Xcode's preference cache. `detectXcodeTeam` read `IDEProvisioningTeamByIdentifier` from `com.apple.dt.Xcode`, then a codesigning identity from the keychain. A freshly signed-in account has neither: Xcode writes that cache only once it has provisioned something, and it does not mint an `Apple Development` certificate until the first signed build, so signing in changes nothing the tool can see and the advice to sign in is a loop. It now also reads `IDEProvisioningTeams` and the `com.apple.dt.xcodebuild` domain (which key and which domain get written varies by Xcode version), and any provisioning profile under `~/Library/Developer/Xcode/UserData/Provisioning Profiles` or `~/Library/MobileDevice/Provisioning Profiles`, newest first. Profiles are CMS-signed but the payload plist sits in the blob as plain XML, so `TeamIdentifier` is scanned out of the bytes instead of shelling out to `security cms -D` per file. The id is the whole job, since the build already runs `xcodebuild -allowProvisioningUpdates` and Xcode mints the certificate itself (`47d1ce1`).
+- The fallback warning now names the two things that actually resolve it: Xcode → Settings → Accounts → Manage Certificates → + → Apple Development, which writes both the certificate and the cached team, or `--team <TEAMID>` from the membership page to skip detection entirely. Help text, README, and the wiki were updated to match (`a87574a`).
 
 ## v1.10.1, 2026-08-17
 
