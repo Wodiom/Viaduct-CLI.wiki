@@ -1,12 +1,19 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.1**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.2**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.2, 2026-08-19
+
+**Theme: the one SPA navigation a converted extension never heard about, reported by a Cloaked user whose login said it had worked.**
+
+- Watch `location.href` continuously in a content script where the extension actually reads `webNavigation.onHistoryStateUpdated`. Sampling only in bursts after user input misses a route change the page performs on its own, and measured on Safari 26 a page-world `history.pushState` also re-injects no content script, so that navigation produced no report and no event at all. Cloaked installs its page↔extension bridge from this event and its dashboard pushes the `extension-auth` status route once the token exchange returns, seconds after the last click: the bridge was never installed, the dashboard's `EXTENSION_AUTH_COMPLETE` had nobody to hand the session to, and the user was left staring at a Log In screen behind a page that said *"Extension Authentication Successful"*. The watch is armed by the background's answer to a report, which says whether anything is listening, so it rides a message that already exists and an extension that never registered a listener still runs no timer. The full round trip is measured on Safari 26 with a purpose-built probe extension: report in ~130 ms, event with the right `tabId` and `frameId: 0`, and the background's `tabs.sendMessage` back to that tab received and answered. See [[Safari Quirks]] C5, [[Tested Extensions]].
+- The analyzer stops advising what the shim already does. `webNavigation.onHistoryStateUpdated` was reported as a warning whose fix read "monitor history changes from a content script", which is exactly the emulation in place since 1.9.x; it is now an `info` `[shimmed]` finding that names the real remaining limits (a hidden tab, a subframe, an ungranted site).
 
 ## v1.11.0 and v1.11.1, 2026-08-19
 

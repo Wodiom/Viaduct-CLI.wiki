@@ -110,7 +110,7 @@ The file is organized as a long series of `// chrome.<api> — …` sections. Ea
 | `i18n` | Backfills `detectLanguage`/`getUILanguage`/`getAcceptLanguages`; wraps native `getMessage` to never throw | Safari lacks `detectLanguage` (→ `"und"`), and its native `getMessage("")` throws |
 | `commands` | `getAll()` rebuilt from the manifest; `openShortcutSettings()` no-throw affordance | Safari has no `chrome://extensions/shortcuts` page |
 | `contextMenus` | Completes missing members + enums | Present on macOS, absent on iOS |
-| `webNavigation` | Backfills events + frame queries | Safari ships only a subset |
+| `webNavigation` | Backfills events + frame queries; `onHistoryStateUpdated` / `onReferenceFragmentUpdated` are emulated from content-script URL reports ([[Safari Quirks]] C5) | Safari ships only a subset, and never fires the SPA-navigation pair |
 | `windows` | Backfills omitted events (e.g. `onBoundsChanged`) | Some events missing → module-eval throw |
 | `devtools` | Inert `panels`/`inspectedWindow`/`network` + `ExtensionSidebarPane` stub | `devtools_page` extensions throw on load |
 | `app` | `isInstalled`/`getDetails` legacy probe | Hosted-app probe reads throw |
