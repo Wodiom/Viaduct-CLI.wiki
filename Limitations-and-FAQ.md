@@ -11,6 +11,7 @@ If something here bites you, please **don't** open a conversion bug. Read the re
 - [Limitations, what conversion can't fix](#limitations--what-conversion-cant-fix)
   - [Blocking `webRequest` can't block in Safari](#1-blocking-webrequest-cant-block-in-safari)
   - [`chrome.identity` / hardcoded OAuth redirect can't complete login](#2-chromeidentity--hardcoded-oauth-redirect-cant-complete-login)
+  - [A site's `frame-ancestors` allowlist cannot name a Safari extension](#2b-a-sites-frame-ancestors-allowlist-cannot-name-a-safari-extension)
   - [`storage.sync` doesn't sync across devices](#3-storagesync-doesnt-sync-across-devices)
   - [Native messaging has no host manifest / host binary](#4-native-messaging-has-no-host-manifest--host-binary)
   - [`declarativeNetRequest` `modifyHeaders` is stripped](#5-declarativenetrequest-modifyheaders-is-stripped)
@@ -41,6 +42,23 @@ Each entry below follows the same shape: **What breaks**, **Why** (the platform 
 **Why.** The OAuth client is registered **on the identity provider's server** against the *original* Chrome extension's identity and `chrome-extension://` scheme. Safari can't reproduce that origin, every install gets its own per-install origin, so the redirect the provider expects never matches. This is registered state on someone else's server, not anything in your bundle.
 
 **Real fix.** The **provider** has to register a Safari-compatible redirect or a **hosted HTTPS callback** flow. This cannot be fixed by conversion alone. See **[[OAuth Bridge]]** for the redirect patterns viaduct supports and how to wire a hosted callback.
+
+### 2b. A site's `frame-ancestors` allowlist cannot name a Safari extension
+
+**What breaks.** An extension page that embeds a first-party site in an iframe comes up blank, with `Refused to load https://… because it does not appear in the frame-ancestors directive of the Content Security Policy` in that page's console. Anything the extension does inside the frame is unreachable, including whatever UI lives there.
+
+**Why.** The site decides who may embed it, and the list is written for Chrome. claude.ai serves this on the panel URL its extension embeds:
+
+```
+frame-ancestors 'self' chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn
+                       chrome-extension://dngcpimnedloihjnnfngkgjoidhnaolf
+```
+
+A converted extension page is `safari-web-extension://<per-install UUID>`, which is not on that list and cannot be added to it: the UUID differs per install, and the header comes from the site's server. Nothing in the bundle influences the check.
+
+Stripping the header is not available either. Safari's `declarativeNetRequest` cannot modify response headers, and a `modifyHeaders` rule takes down its whole rule store, which is why `applyDnr` removes those rules outright (see limitation 5). The native-host retry covers blocked API requests, not a frame navigation the browser refuses before any request leaves.
+
+**Real fix.** The site adds a source the Safari origin can match, `frame-ancestors safari-web-extension:` being the practical one, since per-install UUIDs make an exact origin impossible. Until then, look for a non-embedded mode: the embed is often a newer opt-in path with the older native UI still shipping beside it. Claude for Chrome is exactly that shape, and its options page carries a *"New side panel experience"* toggle whose off position restores a side panel that works after conversion.
 
 ### 3. `storage.sync` doesn't sync across devices
 

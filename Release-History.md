@@ -1,6 +1,6 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.1**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
@@ -8,7 +8,7 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
-## v1.11.0, 2026-08-19
+## v1.11.0 and v1.11.1, 2026-08-19
 
 **Theme: the page-to-background bridge, which had four separate ways to fail in silence, all of them found by driving Claude for Chrome's login.**
 
@@ -22,7 +22,9 @@ Every fix here is in the bridge templates or the manifest, and every one applies
 - Treat Safari's *"Invalid call to runtime.sendMessage(). Tab not found."* as teardown. It fires routinely while a page unloads, including right after a successful OAuth exchange, and forwarding it made the page bridge reject a promise nobody was left to catch. The relay now stops quietly and suppresses every later diagnostic.
 - Read `__C2S_DEBUG` at call time in all three templates, so logging can be turned on from a console that is already open instead of only by editing the build. Two new unconditional lines name the failures that used to be invisible: listeners that accept a message and never answer it, and a background that answers no ping on either transport.
 
-Claude in Chrome 1.0.85 moves to a verified login in the table. Its earlier row covered the popup and side panel only, which is why the bridge looked fine for so long. See [[Tested Extensions]], [[OAuth Bridge]], [[Safari Quirks]] E1/E9/E10.
+- Say why a blank panel is blank. A site's `frame-ancestors` list decides who may embed it and it is written for Chrome, so an extension page whose origin is `safari-web-extension://<per-install UUID>` can never be on it, and Safari computes the ancestor chain itself: no rule, header or proxy on this side reaches the check. A refused frame stays on its inherited `about:blank`, which is same-origin with the extension page, so the shim writes a short explanation into the frame and logs the site, the directive it read back, and who can actually change it. A frame that really loaded cross-origin reports `contentDocument` as `null`, which is what keeps this off working frames. See [[Safari Quirks]] E11 and [[Limitations and FAQ]] 2b.
+
+Claude in Chrome 1.0.85 signs in end to end on this build. Its side panel works in the classic mode, which authenticates with the OAuth token this release repaired; the newer embedded mode cannot be framed and is the site's call, not ours. The earlier row covered the popup and the panel toggle only, which is why the bridge looked fine for so long. See [[Tested Extensions]], [[OAuth Bridge]], [[Safari Quirks]] E1/E9/E10/E11.
 
 ## v1.10.3, 2026-08-18
 

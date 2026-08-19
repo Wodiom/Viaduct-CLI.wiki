@@ -541,6 +541,21 @@ Scoping the relay to extension pages was not enough, because **the background is
 
 **Source.** `src/templates/page-bridge-cs.js` (`TAB_GONE_RE`, `tabGone`); test `test/bridge-background-wake.test.js`.
 
+### E11. A site's `frame-ancestors` list cannot name a Safari extension
+
+**Quirk.** A site decides who may embed it, and the list is written for Chrome. claude.ai serves the URL its own extension embeds in the side panel with `frame-ancestors 'self' chrome-extension://<their id> chrome-extension://<their second id>`. A converted extension page is `safari-web-extension://<per-install UUID>`, which is not on that list and cannot be added to it: the UUID differs per install and the header comes from the site's server. Safari computes the ancestor chain itself, so nothing on this side reaches the check, and every ancestor is tested rather than just the immediate parent.
+
+**Symptom.** The panel is blank. The only trace is one WebKit line, `Refused to load https://… because it does not appear in the frame-ancestors directive of the Content Security Policy`, in a console most people never open. Measured across claude.ai's routes, `/cic/*` is the only path that admits any extension at all and it names Chrome ids; every other app route sends `frame-ancestors 'self'`, which is stricter still.
+
+**Handling.** None available, and worth being plain about why. Safari's `declarativeNetRequest` cannot modify response headers, and a `modifyHeaders` rule takes down its whole rule store, so `applyDnr` strips those rules (see D-section and [[Limitations and FAQ]] 5). Fetching the document and re-serving it from the extension origin defeats itself: session cookies on a site like this are `SameSite=Lax`, so the copy renders logged out. The native-host retry covers blocked API requests, not a frame navigation the browser refuses before any request leaves.
+
+What the shim does instead is stop the failure from being invisible. A refused frame stays on its inherited `about:blank`, which is same-origin with the extension page and therefore writable, so the shim writes a short explanation into the frame and logs the site, the directive it read back, and the fact that only the site can change it. A frame that really loaded cross-origin reports `contentDocument` as `null`, which is what makes it impossible for this to touch a working frame; a frame that rendered anything of its own is also left alone.
+
+Real remediation belongs to the site: a scheme source, `frame-ancestors safari-web-extension:`, admits any install. Until then, look for a non-embedded mode. The embed is usually a newer opt-in surface with the older native UI still shipping beside it, and the native one authenticates with a token rather than cookies, so it works after conversion. Claude for Chrome is exactly that shape.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the blocked-frame explainer); test `test/blocked-iframe-explainer.test.js`.
+
+
 ---
 
 ## F. UI & rendering
