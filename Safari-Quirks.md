@@ -560,6 +560,32 @@ Real remediation belongs to the site: a scheme source, `frame-ancestors safari-w
 
 **Source.** `src/runtime/safari-compat-shim.js` (the blocked-frame explainer); test `test/blocked-iframe-explainer.test.js`.
 
+### E12. A bundle asking whether it IS the service worker gets no for an answer
+
+**Quirk.** The conversion turns the MV3 service worker into a background PAGE, so `ServiceWorkerGlobalScope` does not exist there and `self instanceof ServiceWorkerGlobalScope` is false. This is a different idiom from the `typeof window === "undefined"` check `rewriteBackgroundContextChecks` handles (`cd58700`), and it is used for routing rather than for naming a context.
+
+**Symptom.** The background takes the branch written for panels and popups, which is to ask the background over messaging. It messages itself, no context receives its own runtime message, and the work never happens. Claude for Chrome routes its OAuth token refresh exactly this way:
+
+```js
+if ("ServiceWorkerGlobalScope" in globalThis) return readAndRefreshLocally();
+const r = await chrome.runtime.sendMessage({ type: "check_and_refresh_oauth" });
+```
+
+Its startup re-auth is gated on the same question and returns early, so the one path that recovers a signed-in state never runs. Its tokens live in `storage.session`, which does not survive Safari tearing the background page down, so the user is asked to log in again after a while even though the login itself worked.
+
+**Handling.** A build-time rewrite is wrong here: the module that asks is usually shared with the panel, where the answer must stay no, or two contexts race each other over a single-use refresh token. `viaduct-sw-lifecycle.js` answers at runtime instead, defining a `ServiceWorkerGlobalScope` constructor whose `Symbol.hasInstance` recognizes the global. That file is loaded by the generated `background.html` and nowhere else, so every other extension page still says no and still asks the background, which keeps one refresh in one place. A real worker scope is left untouched.
+
+**Source.** `src/templates/viaduct-sw-lifecycle.js`; test `test/sw-global-scope-identity.test.js`.
+
+### E13. A silent `launchWebAuthFlow` has no silent surface to run in
+
+**Quirk.** Chrome runs `launchWebAuthFlow({interactive:false})` with no visible UI and abandons it as soon as the provider would need the user. Safari has no equivalent surface, so the polyfill drives a real tab.
+
+**Symptom.** Driven the obvious way, with a focused tab on the interactive 120s ceiling, every silent refresh steals focus and leaves a stray tab parked on a login screen long after the caller has given up and shown its own login prompt. Callers race these on short timers: Claude allows 5s through `timeoutMsForNonInteractive`, and 15s of its own around it.
+
+**Handling.** Honor the contract. A non-interactive call gets a background tab (`active:false`) and the caller's own deadline rather than the interactive ceiling, and `abortOnLoadForNonInteractive`, which is Chrome's default, ends the attempt the moment the auth page finishes loading somewhere other than the redirect target, since that is the provider saying it needs the user. The tab is closed on every exit. An interactive call is unchanged, because it has to be visible.
+
+**Source.** `src/templates/identity-polyfill.js` (`launchWebAuthFlow`); test `test/silent-reauth-flow.test.js`.
 
 ---
 

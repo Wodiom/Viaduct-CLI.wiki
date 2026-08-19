@@ -1,12 +1,21 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.2**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.3**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.3, 2026-08-19
+
+**Theme: staying signed in. Two Safari behaviors between a converted extension and a token that refreshes itself.**
+
+- Answer the question a bundle asks about whether it IS the service worker. The conversion makes the background a page, so `ServiceWorkerGlobalScope` is gone and code that routes on it takes the branch meant for panels: it messages the background, which is itself, and nothing answers. Claude for Chrome routes its OAuth refresh and its startup re-auth that way, so its tokens (kept in `storage.session`, which does not survive the background page being torn down) stopped being refreshed and the user was sent back to a login screen after a while. Answered at runtime in `viaduct-sw-lifecycle.js`, which only the generated background page loads, so panels still say no and still ask the background rather than racing it over a single-use refresh token. A build-time rewrite could not do this: the module that asks is shared with the panel.
+- Honor `launchWebAuthFlow({interactive:false})`. It is a silent refresh, and Safari has no silent surface, so the polyfill drives a tab. Driven with a focused tab on the interactive 120s ceiling, every refresh stole focus and left a stray tab on a login screen long after the caller had given up. A non-interactive call now gets a background tab and the caller's own deadline, and `abortOnLoadForNonInteractive` ends the attempt as soon as the auth page loads anywhere other than the redirect target.
+
+See [[Safari Quirks]] E12 and E13.
 
 ## v1.11.2, 2026-08-19
 
