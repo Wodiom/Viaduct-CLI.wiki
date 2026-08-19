@@ -1,12 +1,28 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.10.3**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.0, 2026-08-19
+
+**Theme: the page-to-background bridge, which had four separate ways to fail in silence, all of them found by driving Claude for Chrome's login.**
+
+Every fix here is in the bridge templates or the manifest, and every one applies to any extension with an `externally_connectable` flow rather than to Claude specifically.
+
+- Give the page world its bridge even when Safari skips the `world:"MAIN"` entry. Safari honors that key from 18.4 and ignores it in silence below, so the page had no `chrome.runtime`, messaged nobody, and left its login button spinning while the relay, the background and the polyfill all reported healthy. `applyOAuthBridge` has made `page-bridge.js` web-accessible for a script-tag fallback since the first bridge commit and the fallback was never written; the relay now probes the page world and injects the file itself when nothing answers. A page CSP can still refuse it, which is what `world:"MAIN"` was for, and that case says so.
+- Raise `strict_min_version` to 18.4 for `world:"MAIN"` entries the conversion injected and that cannot recover on their own, instead of shipping a manifest that claims 15.4 and quietly does less. Entries the extension declared itself keep the author's floor, and the page bridge is exempt because it re-injects itself.
+- Probe both transports into the background. A `sendMessage` into a suspended background is not reliably delivered or rejected, so a single relayed send could vanish with no error anywhere. The relay pings three times over `sendMessage`, then three times over the shim's `chrome.storage.local` mailbox, and sends the payload once over whichever answered. The ping is answered by the polyfill rather than forwarded to the extension, so it works for a bundle that has never heard of a ping and stays safe to repeat.
+- Take the bridged sender's origin from the page URL rather than Safari's `sender.origin`. The relay hands over a content-script sender whose `origin` is Safari's choice and not reliably the page's, and an allow-list handed the wrong origin refuses the message while holding the channel open: nothing throws, nothing logs, the page waits out its timeout.
+- Give the bridged sender a tab. Chrome always supplies one for an external page message and handlers act on it, which is how the consent window dismisses itself. Neither transport can produce a tab, so the polyfill resolves it from the page URL, refuses a candidate that is visibly another site, and gives up after 1.5s rather than becoming a new way to hang.
+- Treat Safari's *"Invalid call to runtime.sendMessage(). Tab not found."* as teardown. It fires routinely while a page unloads, including right after a successful OAuth exchange, and forwarding it made the page bridge reject a promise nobody was left to catch. The relay now stops quietly and suppresses every later diagnostic.
+- Read `__C2S_DEBUG` at call time in all three templates, so logging can be turned on from a console that is already open instead of only by editing the build. Two new unconditional lines name the failures that used to be invisible: listeners that accept a message and never answer it, and a background that answers no ping on either transport.
+
+Claude in Chrome 1.0.85 moves to a verified login in the table. Its earlier row covered the popup and side panel only, which is why the bridge looked fine for so long. See [[Tested Extensions]], [[OAuth Bridge]], [[Safari Quirks]] E1/E9/E10.
 
 ## v1.10.3, 2026-08-18
 

@@ -156,6 +156,22 @@ Timestamps relative to the first entry are what make it worth the trouble, becau
 
 This is `__C2S_DEBUG__`'s trick pointed at the extension rather than the shim, and the same rule applies: the probe lives in a scratch copy of the input and never in a commit.
 
+### The OAuth bridge reports its own hops
+
+The page-to-background bridge is the one flow where every part can be healthy and the user still sees nothing happen, so its templates carry named diagnostics instead of failing quietly. All three read `__C2S_DEBUG` at call time, so `self.__C2S_DEBUG = true` in a background console that is already open, or `window.__C2S_DEBUG = true` on the page, takes effect on the next attempt. No rebuild, no flag flipped in a source file.
+
+What each line tells you:
+
+`[bridge-cs] background answered no wake ping over either transport` means the relay tried `sendMessage` three times and the storage mailbox three times and got nothing back. Delivery is no longer the suspect: the background is not running, or it threw while loading. Open its console. If Develop has no entry for the extension at all, that is the answer.
+
+`[bridge-cs] the page has no chrome.runtime even after injecting page-bridge.js` means the page world never got the bridge. Safari runs `world:"MAIN"` content scripts from 18.4 only, and the `<script>` fallback was refused, almost always by the page's CSP. Confirm from the page console with `chrome.runtime.id`, which should return the extension's Chrome id.
+
+`[idpoly] bridge msg '<type>' accepted by N onMessageExternal listener(s) but none answered` means the message arrived and the extension's own gate refused it. The line carries the origin the listeners were handed, which is usually the whole diagnosis: compare it against whatever the bundle's allow-list expects.
+
+`[idpoly] bridge msg but NO captured onMessageExternal listeners` means the bundle never registered a handler, so look for a throw during its module evaluation.
+
+Silence is also a reading. A tab that is going away suppresses all of the above on purpose, because Safari's *"Tab not found."* rejection means there is no page left to report to (see [[Safari Quirks]] E10).
+
 ---
 
 ## When each attempt costs someone a reinstall

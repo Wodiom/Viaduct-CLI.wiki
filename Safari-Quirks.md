@@ -433,9 +433,11 @@ See [[Manifest Transform]] (`wirePageWorldMainInjection`) and [[Runtime Shim]].
 
 **Symptom.** The extension works in Chrome but its MAIN-world logic silently dies in Safari (live: Jump Cutter's MediaSource-clone bridge → no audio analysis → playback stuck at silence speed).
 
-**Handling.** The analyzer **flags** `world: "MAIN"` usage (Safari 18.4+ only). `wirePageWorldMainInjection` scans **all** bundled scripts (not just declared content scripts, the injector is often registered dynamically from background code) for the `.src = <ns>.runtime.getURL("…js")` pattern and **re-declares each target as a `world:"MAIN"` content script**, which Safari runs with extension privilege, CSP-exempt, reproducing Chrome's behavior. It mirrors the extension's own content-script match patterns/frame options so the MAIN-world twin runs exactly where the isolated injector would, never broader. On older Safari the entry is ignored (no regression); the extension's own now-redundant `<script>` injection is left in place (it fails the CSP harmlessly).
+**Handling.** The analyzer **flags** `world: "MAIN"` usage (Safari 18.4+ only). `wirePageWorldMainInjection` scans **all** bundled scripts (not just declared content scripts, the injector is often registered dynamically from background code) for the `.src = <ns>.runtime.getURL("…js")` pattern and **re-declares each target as a `world:"MAIN"` content script**, which Safari runs with extension privilege, CSP-exempt, reproducing Chrome's behavior. It mirrors the extension's own content-script match patterns/frame options so the MAIN-world twin runs exactly where the isolated injector would, never broader. The extension's own now-redundant `<script>` injection is left in place (it fails the CSP harmlessly).
 
-**Source.** `src/runtime/shim.ts` (`wirePageWorldMainInjection`, `PAGE_WORLD_INJECT_RE`), analyzer in `src/manifest/manifest.ts`, `d35e3ad`.
+Because those entries are ours and cannot run below 18.4, `raiseMinVersionForMainWorld` lifts `strict_min_version` to 18.4 when any of them is present, rather than shipping a manifest that claims 15.4 and quietly does less. Entries the extension declared itself are left alone: that floor is the author's claim to make, and the analyzer's advice for them is to feature-detect and degrade. The OAuth page bridge is also left out, since `page-bridge-cs.js` re-injects it as a web-accessible `<script>` when the MAIN-world entry does not run, so it works on older Safari without narrowing who can install the extension. See [[OAuth Bridge]].
+
+**Source.** `src/runtime/shim.ts` (`wirePageWorldMainInjection`, `PAGE_WORLD_INJECT_RE`), `src/manifest/manifest.ts` (`raiseMinVersionForMainWorld`, analyzer), `d35e3ad`; tests `test/main-world-min-version.test.js`, `test/page-bridge-main-world-fallback.test.js`.
 
 ### E2. `cookies.onChanged` fires with a null event
 
@@ -518,6 +520,26 @@ Scoping the relay to extension pages was not enough, because **the background is
 **Handling.** The shim wraps `cookies.get` to re-resolve through `getAll({url, name})` and, when more than one candidate comes back, return the one the server will see first (RFC 6265 order: longest path, then the most specific domain). A single candidate, an incomplete query, or a host whose `getAll` isn't promise-based falls straight through to the native `get`, so nothing changes where there was nothing to disambiguate.
 
 **Source.** `src/runtime/safari-compat-shim.js` (the `cookies.get` order wrap); test `test/cookies-get-precedence.test.js`.
+
+### E9. `runtime.sendMessage` into a suspended background never settles
+
+**Quirk.** A converted MV3 background is a non-persistent page, and Safari suspends it. A `sendMessage` aimed at a suspended background is not reliably delivered, and it is not reliably rejected either: the returned promise can stay pending for good. This is the same corner the `runtime.connect` wrapper works around, where Safari either throws *"No runtime.onConnect listeners found"* or hands back a port that disconnects a tick later.
+
+**Symptom.** Any one-shot handshake into the background is lost with no error to show anyone. The OAuth page bridge is the clearest case: `page-bridge-cs.js` relayed the page's message once, the promise never settled, and the page waited out its own timeout while the extension ran normally the whole time. The only trace was a `[bridge-cs]` line on the page console, which points away from the real cause.
+
+**Handling.** Do not treat one send as delivery. The relay probes with `{ __bridgePing: true }` that the SW-side polyfill answers itself, abandoning each attempt after 800ms rather than awaiting it, three times over `sendMessage` and then three times over the shim's `chrome.storage.local` mailbox. The payload crosses once, over whichever transport answered. See [[OAuth Bridge]] for the protocol and the reasoning behind sending the payload only once.
+
+**Source.** `src/templates/page-bridge-cs.js`, `src/templates/identity-polyfill.js`; tests `test/bridge-background-wake.test.js`.
+
+### E10. `runtime.sendMessage` rejects with "Tab not found." while a page unloads
+
+**Quirk.** Safari rejects `runtime.sendMessage` with *"Invalid call to runtime.sendMessage(). Tab not found."* when it cannot resolve the sender's tab. That happens routinely rather than exceptionally: the page is unloading, the tab is being discarded, or the extension has just navigated the tab away itself.
+
+**Symptom.** Teardown gets reported as breakage. A relay that forwards the rejection makes the page-side bridge reject a promise nobody is left to catch, so the console ends a *successful* OAuth flow with *"Unhandled Promise Rejection: Invalid call to runtime.sendMessage(). Tab not found."* claude.ai keeps that exact string in its own error ignore list, which says how common it is. The same failure also invites the wrong diagnosis, since a closing tab looks identical to an unreachable background.
+
+**Handling.** Match the message (`/tab not found|no tab with id|frame not found|invalidated/i`), treat it as teardown, and set a sticky flag. The relay then stops, posts nothing back into the departing page, and suppresses every later diagnostic, because all of them would be describing a page that no longer exists.
+
+**Source.** `src/templates/page-bridge-cs.js` (`TAB_GONE_RE`, `tabGone`); test `test/bridge-background-wake.test.js`.
 
 ---
 
