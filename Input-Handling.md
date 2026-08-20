@@ -35,7 +35,7 @@ The pipeline that wires these together (input → stage → transform → build)
 
 ### How the CRX download URL is built
 
-`crxEndpoint(id)` constructs Google's `clients2` update endpoint, which **302-redirects to the real CRX**:
+`crxEndpoint(id, prodversion?)` constructs Google's `clients2` update endpoint, which **302-redirects to the real CRX**:
 
 ```
 https://clients2.google.com/service/update2/crx
@@ -43,7 +43,14 @@ https://clients2.google.com/service/update2/crx
   &x=<urlencoded "id=<id>&installsource=ondemand&uc">
 ```
 
-`CRX_PRODVERSION` defaults to `"138.0"` and is overridable via the `VIADUCT_CRX_PRODVERSION` env var, the endpoint gates responses on `prodversion`, and too stale a value makes it decline newer extensions.
+The endpoint gates on `prodversion`: if the extension's `minimum_chrome_version` is newer than the Chrome version viaduct claims, the answer is **204 with an empty body**, not an error. Chrome majors ship every few weeks, so any hardcoded value eventually starts declining extensions.
+
+`storeEndpoints(id)` is therefore a list, tried in order:
+
+1. `CRX_PRODVERSION`, default `"138.0"`, overridable with the `VIADUCT_CRX_PRODVERSION` env var.
+2. `CRX_PRODVERSION_MAX` (`"9999.0"`), a version no extension can gate past.
+
+`downloadFromStore()` walks the list and stops at the first non-empty body, so the second request only happens for an extension the first claim was too old for. Measured against the live endpoint for Enhancer for YouTube (`ponfpcnoihfmfllpaingbgckeeldkhle`): `prodversion=120.0.0.0` returns 204 and 0 bytes, `130.0` and up return 200 and 498,490 bytes. This is [issue #16](https://github.com/magicelk235/Viaduct-CLI/issues/16), which surfaced through the Viaduct app's own Swift downloader, still pinned at `120.0.0.0`, and the same retry now lives there in `ChromeStore.downloadCRX`.
 
 ### Error handling (a hardened fetcher, not a bare `fetch`)
 
@@ -58,7 +65,7 @@ The internal `httpGet()` is deliberately careful because the endpoints are untru
 
 Two response-body pitfalls are turned into actionable errors:
 
-- **Empty / declined package**: Google answers 204/empty for extensions it won't serve on demand (large or policy-gated ones). A body `< 4` bytes is caught in `downloadExtension()` with a message telling the user to download the `.crx` manually and pass the local path.
+- **Empty / declined package**: a body under 4 bytes cannot be a CRX or a ZIP, since both are longer than their magic header. For a store download that means the endpoint declined, so `downloadFromStore()` moves on to the next `prodversion` and only fails once the whole list is exhausted, saying the listing is likely delisted, region-blocked, or restricted to managed installs and to pass a local `.crx` instead. For a direct URL there is nothing to retry, so it fails immediately. Without this guard `inferKind()` would fall back to the URL suffix, write a 0-byte file, and the user would hit a bad-magic error deep inside the extractor.
 - **HTML error/captcha page**: `inferKind()` sniffs CRX (`Cr24`) / ZIP (`PK\x03\x04`) magic; if neither matches and the response looks like HTML (content-type `text/html` or a leading `<`), it says so rather than trusting a misleading `.crx`/`.zip` suffix.
 
 The saved file is written to `scratchDir/download.<kind>` and its path returned for `extractExtension()`.

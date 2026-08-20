@@ -142,8 +142,8 @@ The scan walks the **raw** manifest and source, *before* the converter injects i
 `printIssues` groups findings `error → warning → info`, prints each with its `[category]`, location, `[shimmed]`/`[auto-fixed]` badge, message, and `fix`, then a tally line and the verdict:
 
 ```
-✅ Convertible — no blocking issues.
-⛔ 3 blocking issue(s) (--strict: warnings count as blocking).
+Convertible: no blocking issues.
+3 blocking issue(s) (--strict: warnings count as blocking).
 ```
 
 Below the issues it also previews the manifest rewrites the converter *would* apply (from `summarizeManifestChanges`).
