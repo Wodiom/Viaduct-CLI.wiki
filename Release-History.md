@@ -1,12 +1,23 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.3**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.4**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.4, 2026-08-20
+
+**Theme: a build that failed and would not say why, reported against Yomitan ([#15](https://github.com/magicelk235/Viaduct-CLI/issues/15)).**
+
+- Print the diagnostics `xcodebuild` actually wrote. It splits a failure across both streams: the `error:` lines that name the cause go to stdout, while stderr carries run-destination noise and `** BUILD FAILED **`. The build printed stderr and only fell back to stdout when stderr was empty, which it never is, so every failed build reported a summary with no cause, in the terminal and in the bug report alike. The `error:` lines from both streams are now collected, de-duplicated across targets (each signing failure is repeated once per target), and capped.
+- Stop `--team auto` from picking a team the Mac cannot sign for. A team id read off a provisioning profile was treated as proof of an account, and profiles outlive the account that installed them, so on a machine with no Apple account the reporter's run detected a third-party vendor's team and every build died on `error: No Account for Team "…"`. Only Xcode's account cache and the keychain nominate a team now, since those mean an account or a usable certificate exists; the profiles still choose between them, newest first, so the team you most recently provisioned for keeps winning when the keychain holds several.
+- Retry ad-hoc when a **detected** team fails the build for a signing reason (expired certificate, revoked account, a free team out of app ids). `--team auto` means "team-sign if you can", so the conversion now finishes with an ad-hoc app and says so, instead of throwing the whole run away over signing. The rest of the run follows the signature that actually exists: the install skips the team-signed path, the unsigned-toggle warning prints, and the signature check expects ad-hoc. A team named with `--team <id>` is a deliberate request and still fails loudly rather than being downgraded.
+- Say what the archive held when there is no `manifest.json`. The error named the temp directory it had unpacked into and nothing else, which is unactionable in a report; it now lists the top-level entries and points at the folder or `.crx`/`.zip` to use instead.
+
+See [[Build and Install]] for the detection order and the fallback, and `test/xcodebuild-signing-failure.test.js` / `test/detect-xcode-team.test.js` for the regressions.
 
 ## v1.11.3, 2026-08-19
 

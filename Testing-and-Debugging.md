@@ -74,6 +74,8 @@ The working tree carries **~25 `test/*.test.js` files, ~127 `test(...)` cases in
 | File | Committed? | Covers |
 |---|---|---|
 | `verify.test.js` | local | `parseEnabled`, reading `pluginkit -mv` election columns (`+`/`-`/`!`/`=`/`?`/blank) to tell if the `.appex` is enabled |
+| `detect-xcode-team.test.js` | local | `detectXcodeTeam` against stub `defaults` / `security` / `openssl` and a temp `HOME`: every preference key/domain and profile layout, plus the rule that a profile alone never nominates a team (issue #15) |
+| `xcodebuild-signing-failure.test.js` | local | `xcodebuildDiagnostics` over the real stdout/stderr split, and the ad-hoc retry: a detected team that cannot sign falls back, a team named with `--team` does not |
 | `cdp-manifest.test.js` | local | Chrome DevTools Protocol manifest path |
 | `cdp-debugger.test.js` | local | CDP debugger integration (largest suite, ~19 cases) |
 
