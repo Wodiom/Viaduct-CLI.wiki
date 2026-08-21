@@ -589,6 +589,26 @@ The caller's deadline is spent on the provider alone. In Chrome that is all it e
 
 **Source.** `src/templates/identity-polyfill.js` (`launchWebAuthFlow`); test `test/silent-reauth-flow.test.js`.
 
+### E13a. The auth tab's navigations are never reported
+
+**Quirk.** Safari delivers no `webNavigation` event to a listener the background page added *after* it finished evaluating. `launchWebAuthFlow` used to open its tab and then attach its own `onBeforeNavigate` / `onCommitted` / `onCompleted` / `onErrorOccurred` listeners, which is the natural shape and works in Chrome. In Safari those listeners hear nothing, ever.
+
+**Symptom.** Every silent re-auth ended in "tab never navigated" with an empty navigation list, 8s after the tab was opened, while Safari's own history showed the authorize page had loaded fine. Measured with the background page provably alive: a 2s heartbeat written to `storage.local` kept ticking through the whole attempt, so this is not a page being torn down. The extension therefore never recovered a session it was perfectly able to recover, and Claude for Chrome — whose tokens live in `storage.session` and whose only recovery is this flow — asked for a login on every Safari launch, opening and closing a stray tab each time it tried.
+
+**Handling.** Register the observers once, at polyfill load, and route each event to whichever in-flight flow owns the tab. Three sources feed that router, because Safari's coverage varies: `webNavigation`, `tabs.onUpdated`, and a 250ms poll of `tabs.get` inside the flow. The poll is the one that actually reports the redirect on Safari 18 — `tabs.get` answers with the URL a navigation left behind even when no event was delivered — and the events stay wired as the fast path where a browser does send them. The redirect-target match is unchanged (exact prefix plus a boundary character), so a look-alike host still cannot complete a flow, and a poll cannot resolve one either.
+
+Outcomes are also recorded now. Every flow appends one redacted entry to `__c2sAuthLog` in `storage.local` — silent or not, whether it redirected, why it did not, how long it took, and the scheme/host/path of each navigation it saw, never a query or fragment. Timeouts route through the same exit, which they previously bypassed: an attempt that quietly ran out of time left no trace of itself anywhere, and that was the one failure mode most in need of a record. See [[Testing and Debugging]].
+
+**Source.** `src/templates/identity-polyfill.js` (`routeNav`, the per-flow poll); tests in `test/silent-reauth-flow.test.js`.
+
+### E13b. Neither `windows.create({state:"minimized"})` nor off-screen geometry hides a window
+
+**Quirk.** A silent flow needs a surface the user does not see. Safari ignores `state: "minimized"` on `windows.create` — the window comes up ordinary and unminimized — and it clamps an off-screen popup back onto the display. Both were measured through the accessibility API: the window was reported unminimized at `0,33` for the ~2.5s the flow lasted.
+
+**Handling.** There is no invisible surface, so the flow keeps using a background tab, which at least stays inside the window the user already has. What actually removes the churn is not needing the flow: see E14a, the session mirror. `runtime.onStartup` never fires for a converted background either (also measured), so there is no browser-start hook to hang anything on.
+
+**Source.** `src/templates/identity-polyfill.js` (the comment above `tabs.create` records both measurements).
+
 ### E14. `storage.session` is per-context, so state the background owns is invisible
 
 **Quirk.** Chrome keeps `storage.session` in the browser: every extension context reads and writes one map, and it outlives a service-worker restart. Safari gives each context its own space (Apple's own developer-forum answer, and measured behavior), so a value the background wrote is simply not there when a panel looks for it.
@@ -602,11 +622,23 @@ if (r?.isValid) return chrome.storage.session.get("accessToken");   // in the pa
 
 The background answers "valid", the panel reads its own empty space, finds no token, and shows a login screen. Claude moves its OAuth tokens into session storage deliberately so they never reach disk, which is what puts them on the broken side of this.
 
-**Handling.** Give the extension one owner. The background page keeps using the native store, and every other extension page forwards `get`/`set`/`remove`/`clear` to it over `runtime.sendMessage`, which on an extension page is the shim's own storage relay and therefore works. Values stay wherever Safari puts the background's session data, so this buys Chrome's sharing semantics without persisting anything the extension chose to keep out of `storage.local`. When the owner cannot be reached the call falls back to the local space, so it is never worse than the behavior it replaces.
+**Handling.** Give the extension one owner. The background page keeps using the native store, and every other extension page forwards `get`/`set`/`remove`/`clear` to it over `runtime.sendMessage`, which on an extension page is the shim's own storage relay and therefore works. When the owner cannot be reached the call falls back to the local space, so it is never worse than the behavior it replaces.
 
 Two guards worth knowing. The owner registers its listener after the storage relay installs, because the relay mirrors mailbox records only into listeners it recorded itself. And the proxy is skipped when `storage.session` is the same object as `storage.local` or `storage.sync`: patching an aliased object would make the first read travel over the mailbox into itself until the stack ran out.
 
 **Source.** `src/runtime/safari-compat-shim.js` (the session-store owner); test `test/session-store-sharing.test.js`.
+
+### E14a. The owner's `storage.session` does not survive its own restart
+
+**Quirk.** The other half of E14, and the more damaging one. Chrome keeps `storage.session` for the life of the *browser* session, so a service worker that restarts reads back everything it left there — that durability is the whole reason an extension is willing to keep live state in it. Safari hands every **page load** its own session store, so a converted background comes back empty every time Safari suspends it, which is within seconds of going idle.
+
+**Symptom.** Measured: one background page stored a valid OAuth token, and the next page — 10 to 30 seconds later — read `accessToken` absent, `refreshToken` absent, along with the backoff record the extension had written to rate-limit itself. So every wake concluded the session was gone, answered the panel with a login screen, and opened another silent re-auth tab. Users see it as "it forgets my login" plus tabs opening and closing on their own; a panel opened during the ~2.5s recovery still draws its login screen, and only shows the account after it is closed and reopened.
+
+**Handling.** Mirror the owner's session store into `storage.local` under `__c2sSessMirror`, and restore it when the background comes back. `set`/`remove`/`clear` on the background keep the mirror in step; `get` holds until the restore has landed, since a read answered from the empty store before the restore is exactly the bug. The mirror is stamped and expires after 12 hours, which bounds how long values the extension kept off disk sit there; past the deadline the extension gets the empty store Chrome would give it at the start of a browser session and takes its own recovery path. A browser-start signal would be better than a deadline, but Safari never fires `runtime.onStartup` for a converted background (measured), so there is none to use.
+
+This is a deliberate trade, and worth stating plainly: an extension that put a secret in `storage.session` did so to keep it out of a file, and within the mirror's window it is in one — the same file `storage.local` already writes to, inside the app's container. Without it, `storage.session` has no Chrome-like semantics in Safari at all, and for an OAuth bundle the alternative was a login screen and a stray tab on every wake.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the session mirror, in the owner branch); test `test/session-store-restart.test.js`.
 
 ---
 

@@ -174,6 +174,18 @@ What each line tells you:
 
 Silence is also a reading. A tab that is going away suppresses all of the above on purpose, because Safari's *"Tab not found."* rejection means there is no page left to report to (see [[Safari Quirks]] E10).
 
+### Every auth flow leaves a record you can read afterwards
+
+The failures in the silent re-auth path only happen once Safari has torn the background page down, and a Web Inspector attached to that page keeps it alive — so the console cannot observe them without preventing them. `launchWebAuthFlow` therefore appends one entry per attempt to **`__c2sAuthLog`** in `storage.local` (last 20), from every exit including a timeout:
+
+```js
+chrome.storage.local.get("__c2sAuthLog", r => console.log(JSON.stringify(r.__c2sAuthLog, null, 1)));
+```
+
+Each entry carries `silent`, `ok`, `ms`, the `reason` it ended, and `navs`: the navigations the auth tab reported, as scheme + host + path. No query, no fragment, so the code and the token are never in it. That single field is usually the diagnosis — `"navs": []` on a flow that timed out is Safari having reported no navigation at all ([[Safari Quirks]] E13a), where `["poll https://…/oauth/authorize", "poll https://<id>.chromiumapp.org/"]` is a healthy silent refresh.
+
+You can also read this from outside the browser entirely, which is the only way to watch a cold start: the store is a SQLite file at `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/<bundle-id> (<team>)/LocalStorage.db`, table `extension_storage`. Safari's own `~/Library/Safari/History.db` is a useful second witness — an `oauth/authorize` visit carrying `prompt=none` is a silent attempt, and its absence after a relaunch is how you confirm no re-auth was needed.
+
 ---
 
 ## When each attempt costs someone a reinstall
