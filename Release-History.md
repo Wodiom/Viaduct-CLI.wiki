@@ -1,12 +1,24 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.6**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.7**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.7, 2026-08-21
+
+**Theme: a login that never survived quitting Safari, because the auth tab's redirect was invisible and the session it recovered died with the background page.**
+
+- See the redirect Safari never reports. A silent `launchWebAuthFlow` opened its tab and then attached its own `webNavigation` listeners, which is the shape that works in Chrome. Safari delivers nothing to a listener the background page added after it finished evaluating, so those listeners heard no event at all: every silent re-auth ended 8s later with "tab never navigated" and an empty navigation list, while Safari's own history showed the authorize page had loaded and redirected fine. Measured with the page provably alive, a 2s heartbeat ticking right through the attempt. The observers are now registered once at load and routed to whichever flow owns the tab, fed by `webNavigation`, `tabs.onUpdated`, and a 250ms poll of `tabs.get` — the poll being the source that actually reports the redirect on Safari 18, which turns an 8s failure into a ~2.5s success. Timeouts route through the same exit as every other outcome, and each attempt appends one redacted entry to `__c2sAuthLog`, so an attempt that quietly ran out of time no longer leaves nothing behind.
+- Keep `storage.session` across a background restart. Chrome keeps it for the life of the browser session, which is why an extension is willing to keep live state there at all; Claude for Chrome migrates its OAuth tokens into it on purpose, to keep them out of a file. Safari hands every page load its own store, so a converted background came back empty seconds after going idle: measured, one page stored a valid token and the next read none, so every wake answered the panel with a login screen and opened another re-auth tab. The owner now mirrors its session store into `storage.local` and restores it on the next background page, holding reads until the restore lands. The mirror is stamped and expires after 12 hours, bounding how long values kept off disk are on it; `runtime.onStartup` never fires for a converted background, so a deadline is the only signal there is.
+- Two dead ends worth recording, both measured: Safari ignores `state:"minimized"` on `windows.create` and clamps an off-screen popup back onto the display, so there is no invisible surface to run a silent flow in. A background tab stays, and the mirror is what keeps it rare.
+
+Verified on Claude for Chrome 1.0.85: quit Safari, reopen, and the panel comes up signed in with no auth tab opened at all.
+
+See [[Safari Quirks]] E13a, E13b and E14a.
 
 ## v1.11.6, 2026-08-21
 
