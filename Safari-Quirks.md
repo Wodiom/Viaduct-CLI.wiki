@@ -583,7 +583,9 @@ Its startup re-auth is gated on the same question and returns early, so the one 
 
 **Symptom.** Driven the obvious way, with a focused tab on the interactive 120s ceiling, every silent refresh steals focus and leaves a stray tab parked on a login screen long after the caller has given up and shown its own login prompt. Callers race these on short timers: Claude allows 5s through `timeoutMsForNonInteractive`, and 15s of its own around it.
 
-**Handling.** Honor the contract. A non-interactive call gets a background tab (`active:false`) and the caller's own deadline rather than the interactive ceiling, and `abortOnLoadForNonInteractive`, which is Chrome's default, ends the attempt the moment the auth page finishes loading somewhere other than the redirect target, since that is the provider saying it needs the user. The tab is closed on every exit. An interactive call is unchanged, because it has to be visible.
+**Handling.** Honor the contract. A non-interactive call gets a background tab (`active:false`) rather than a focused one, and `abortOnLoadForNonInteractive`, which is Chrome's default, ends the attempt the moment the auth page finishes loading somewhere other than the redirect target, since that is the provider saying it needs the user. The tab is closed on every exit. An interactive call is unchanged, because it has to be visible.
+
+The caller's deadline is spent on the provider alone. In Chrome that is all it ever pays for; here it would also be paying for a tab being created and Safari loading the authorize page cold through whatever edge sits in front of it, and Claude's 5s budget is routinely gone before the provider is even asked. The redirect then lands after the attempt was abandoned, the caller falls back to an interactive login, and the user sees a tab flash past and a login screen for no reason. Setup gets its own 8s allowance, the caller's window starts when the auth page first navigates, and a 20s ceiling bounds the whole attempt because callers race timers of their own.
 
 **Source.** `src/templates/identity-polyfill.js` (`launchWebAuthFlow`); test `test/silent-reauth-flow.test.js`.
 

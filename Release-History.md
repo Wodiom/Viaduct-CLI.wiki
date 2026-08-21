@@ -1,12 +1,20 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.5**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.6**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.6, 2026-08-21
+
+**Theme: a silent token refresh that was being timed out before the provider had been asked.**
+
+- Spend the caller's non-interactive deadline on the provider, not on our tab setup. `launchWebAuthFlow({interactive:false})` measures how long the provider takes, which in Chrome is all it pays for. Here it was also paying for a tab being created and Safari loading the authorize page cold, so Claude's 5s budget was routinely gone before claude.ai had been reached: the redirect landed after the attempt was abandoned, the caller fell back to an interactive login, and the user got a tab flashing past and a login screen for no reason. Setup now has its own 8s allowance, the caller's window starts when the auth page first navigates, and a 20s ceiling bounds the attempt because callers race timers of their own.
+
+See [[Safari Quirks]] E13.
 
 ## v1.11.5, 2026-08-21
 
