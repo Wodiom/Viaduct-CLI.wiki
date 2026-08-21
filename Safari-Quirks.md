@@ -587,6 +587,25 @@ Its startup re-auth is gated on the same question and returns early, so the one 
 
 **Source.** `src/templates/identity-polyfill.js` (`launchWebAuthFlow`); test `test/silent-reauth-flow.test.js`.
 
+### E14. `storage.session` is per-context, so state the background owns is invisible
+
+**Quirk.** Chrome keeps `storage.session` in the browser: every extension context reads and writes one map, and it outlives a service-worker restart. Safari gives each context its own space (Apple's own developer-forum answer, and measured behavior), so a value the background wrote is simply not there when a panel looks for it.
+
+**Symptom.** The ordinary MV3 pattern of state the background owns and a panel reads returns nothing, with no error to explain it. Claude for Chrome does exactly this after every token check:
+
+```js
+const r = await chrome.runtime.sendMessage({ type: "check_and_refresh_oauth" });
+if (r?.isValid) return chrome.storage.session.get("accessToken");   // in the panel
+```
+
+The background answers "valid", the panel reads its own empty space, finds no token, and shows a login screen. Claude moves its OAuth tokens into session storage deliberately so they never reach disk, which is what puts them on the broken side of this.
+
+**Handling.** Give the extension one owner. The background page keeps using the native store, and every other extension page forwards `get`/`set`/`remove`/`clear` to it over `runtime.sendMessage`, which on an extension page is the shim's own storage relay and therefore works. Values stay wherever Safari puts the background's session data, so this buys Chrome's sharing semantics without persisting anything the extension chose to keep out of `storage.local`. When the owner cannot be reached the call falls back to the local space, so it is never worse than the behavior it replaces.
+
+Two guards worth knowing. The owner registers its listener after the storage relay installs, because the relay mirrors mailbox records only into listeners it recorded itself. And the proxy is skipped when `storage.session` is the same object as `storage.local` or `storage.sync`: patching an aliased object would make the first read travel over the mailbox into itself until the stack ran out.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the session-store owner); test `test/session-store-sharing.test.js`.
+
 ---
 
 ## F. UI & rendering

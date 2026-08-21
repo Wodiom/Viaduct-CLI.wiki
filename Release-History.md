@@ -1,12 +1,21 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.4**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.5**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.5, 2026-08-21
+
+**Theme: the other half of staying signed in. A token the background holds has to be readable by the panel that asks for it.**
+
+- Give the extension one `storage.session`. Chrome keeps it in the browser, shared by every context and outliving a worker restart; Safari gives each context its own space, so the ordinary pattern of state the background owns and a panel reads comes back empty with nothing to explain it. Claude for Chrome asks the background whether its token is valid and then reads the token itself, so a valid answer was followed by an empty read and a login screen. The background page stays the owner and every other extension page forwards to it over the relay, which buys Chrome sharing semantics without persisting anything the extension kept out of `storage.local`. An unreachable owner falls back to the local space, so it is never worse than before.
+- Two guards came out of building it. The owner registers after the storage relay installs, since the relay mirrors mailbox records only into listeners it recorded itself. And the proxy is skipped when `storage.session` is the same object as `storage.local`, because patching an aliased object sends the first read over the mailbox into itself until the stack runs out; that one was caught by an existing test rather than by a user.
+
+See [[Safari Quirks]] E14.
 
 ## v1.11.4, 2026-08-20
 
