@@ -186,6 +186,15 @@ Each entry carries `silent`, `ok`, `ms`, the `reason` it ended, and `navs`: the 
 
 You can also read this from outside the browser entirely, which is the only way to watch a cold start: the store is a SQLite file at `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/<bundle-id> (<team>)/LocalStorage.db`, table `extension_storage`. Safari's own `~/Library/Safari/History.db` is a useful second witness — an `oauth/authorize` visit carrying `prompt=none` is a silent attempt, and its absence after a relaunch is how you confirm no re-auth was needed.
 
+### Verifying a storage quirk without the extension that hit it
+
+A quirk fix that lives in the shim can usually be proven against a **purpose-built probe extension** instead of the extension that surfaced it — which matters when the original needs a paid account to reach the broken state. The 1.11.7 session fixes (E14/E14a) were verified this way: a four-file MV3 probe whose background reads `storage.session` on every boot, writes a token on the first one, and opens its own extension page in a background tab so a non-background context reads the same key — the exact shape of a panel reading state the background owns. Both contexts POST what they saw to `http://127.0.0.1:8765` with a `text/plain` body; a permissive CORS response is enough, no `host_permissions` needed, so the probe adds no permission prompts. Quit Safari, relaunch, and the second boot's report tells you whether the store survived.
+
+Two pieces make the loop fully headless, useful when the machine is remote or the screen is locked so the Settings UI cannot be clicked:
+
+- `pluginkit -e use -i <bundle-id>.Extension` records the election, but Safari's own on/off state lives in `~/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist`, keyed `"<bundle-id>.Extension (<team>)"`. With Safari quit, set `Enabled` to true there (plistlib; the file is binary and holds dates PlistBuddy chokes on), relaunch Safari, and the extension runs — permissions the manifest declares are already listed as granted.
+- Sign with `--team auto`. An unsigned install needs the session-scoped unsigned toggle, which resets on exactly the Safari relaunch the test needs to perform.
+
 ---
 
 ## When each attempt costs someone a reinstall
