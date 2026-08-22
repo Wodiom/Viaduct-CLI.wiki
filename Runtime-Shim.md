@@ -109,20 +109,20 @@ The file is organized as a long series of `// chrome.<api> — …` sections. Ea
 | `offscreen` | Emulated with a hidden extension-origin `<iframe src=getURL(url)>`; waits for load; installs an inert `window.SNOW` host stub | No offscreen API; the SW→background conversion gives a real DOM to host the iframe |
 | `i18n` | Backfills `detectLanguage`/`getUILanguage`/`getAcceptLanguages`; wraps native `getMessage` to never throw | Safari lacks `detectLanguage` (→ `"und"`), and its native `getMessage("")` throws |
 | `commands` | `getAll()` rebuilt from the manifest; `openShortcutSettings()` no-throw affordance | Safari has no `chrome://extensions/shortcuts` page |
-| `contextMenus` | Completes missing members + enums | Present on macOS, absent on iOS |
+| `contextMenus` | Completes missing members + enums; `create` wrapper strips/rewrites patterns and maps MV2 context aliases to `action` ([[Safari Quirks]] F4) | Present on macOS, absent on iOS; native `create` throws on `ftp://` and host-carrying `file://` patterns and on `page_action`/`browser_action` contexts |
 | `webNavigation` | Backfills events + frame queries; `onHistoryStateUpdated` / `onReferenceFragmentUpdated` are emulated from content-script URL reports ([[Safari Quirks]] C5) | Safari ships only a subset, and never fires the SPA-navigation pair |
 | `windows` | Backfills omitted events (e.g. `onBoundsChanged`) | Some events missing → module-eval throw |
 | `devtools` | Inert `panels`/`inspectedWindow`/`network` + `ExtensionSidebarPane` stub | `devtools_page` extensions throw on load |
 | `app` | `isInstalled`/`getDetails` legacy probe | Hosted-app probe reads throw |
 | `cookies` | `onChanged` guarded against Safari null events; `get` re-resolved through `getAll` so a name shared across nested domains returns the cookie the request will carry; empty fallbacks; used by the auth proxy | Present but without `onChanged`, and `get` picks a different cookie than the network stack sends ([[Safari Quirks]] E8) |
 | `permissions` | Reports all manifest-declared permissions/hosts as granted | Safari grants them up front |
-| `webRequest` | Backfills events; filters listener URLs to watchable schemes | Observation-only on macOS; native `addListener` throws on exotic scheme filters |
+| `webRequest` | Backfills events; filters listener URLs to watchable schemes by patching `addListener` on the event instance or its prototype — never by republishing the global roots ([[Safari Quirks]] E15) | Observation-only on macOS; native `addListener` throws on exotic scheme filters, the root's `webRequest` slot silently refuses overrides, and dispatch dies for any context whose global `chrome`/`browser` is not the native object |
 | `declarativeContent` | Matcher constructors stubbed | Constructed at module-eval |
 | `declarativeNetRequest` | Backfills enums + `onRuleMatchedDebug`; **strips `modifyHeaders` rules** from `updateSession/DynamicRules` | A `modifyHeaders` rule **crashes the whole Safari browser** (WebKit SQLite null-deref) |
 | `alarms` | Hardened for temp-loaded/background-page contexts | Present but flaky in some contexts |
 | `idle` | Derives real idle from user activity in a document context |, |
 | `downloads` | Real download via a synthesized `<a download>` / blob re-typing; in-memory item registry | No downloads API |
-| `bookmarks` | Whole API emulated; reads return an empty tree | No bookmark API |
+| `bookmarks` | Whole API emulated over a per-extension node map in `storage.local`: real CRUD, `search`, tree assembly, `onCreated`/`onRemoved`/`onChanged`/`onMoved`. Seeded with empty "Bookmarks Bar" / "Other Bookmarks" roots, **not** the user's Safari bookmarks | No bookmark API, and the real Safari bookmark store is unreachable from an extension |
 | `history` / `sessions` / `topSites` | Completed / empty reads | Gated or absent |
 | `readingList` | Emulated | No JS API for the native Reading List |
 | `management` | Self-introspection only; rest stubbed |, |

@@ -640,6 +640,18 @@ This is a deliberate trade, and worth stating plainly: an extension that put a s
 
 **Source.** `src/runtime/safari-compat-shim.js` (the session mirror, in the owner branch); test `test/session-store-restart.test.js`.
 
+### E15. Message dispatch resolves through the page's global `chrome`/`browser`, so the globals must stay native
+
+**Quirk.** WebKit does not deliver a runtime message to the listeners a context registered. It delivers to the namespace object it finds on the context's **global bindings at dispatch time**: `enumerateFramesAndNamespaceObjects` reads the frame's global `browser` property (then `chrome`), casts it with `toWebExtensionAPINamespace`, and that cast only succeeds on WebKit's own native namespace wrapper. Put anything else there — a `Proxy`, an `Object.create(native)` root, a polyfill object — and the frame is skipped without a trace. Listener *registration* still works through the prototype chain, so Safari's wake bookkeeping (`BackgroundContentEventListeners` in the extension's `State.plist`) keeps saying the background listens, and `wakeUpBackgroundContentIfNecessaryToFireEvents` keeps waking it for messages it will never receive. The UI-process side (`WebExtensionContext::runtimeSendMessage`) then answers the sender with its default: `undefined`, **no `lastError`**, in under a millisecond.
+
+**Symptom.** A content script's `runtime.sendMessage` to the background resolves instantly with `undefined` and no error, and the background never fires. Live: TWP - Translate Web Pages 10.2.5 (MV3). Its `webRequest` permission routed it into the shim's url-sanitizer, whose fallback republished global `chrome` and `browser` as `Object.create(native)` roots when Safari's exotic root refused an override of the `webRequest` slot. Every `translateHTML` request died as an instant `undefined`; TWP crashed reading `results[i]` and no page ever translated — popup open or closed, background fresh or minutes old. A probe listener registered on the pristine native event at shim load received nothing either, which is the tell that separates this from a listener-registration problem.
+
+This is the mechanism behind the `8acef29` bisect ("Safari resolves delivery through the page's current global at dispatch time"), confirmed in WebKit source: `Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp` (`enumerateFramesAndNamespaceObjects`), `Source/WebKit/UIProcess/Extensions/Cocoa/API/WebExtensionContextAPIRuntimeCocoa.mm` (`runtimeSendMessage`). Two corollaries worth knowing: the same source shows `return true` from an `onMessage` listener **is** honored (`anyListenerHandledMessage`), and `runtime.connect` fails loudly ("no runtime.onConnect listeners found") where `sendMessage` fails silently, which makes connect a useful oracle when debugging this class of bug.
+
+**Handling.** The rule is absolute: in any extension context, the shim never reassigns the global `chrome`/`browser` bindings to a non-native object. The webRequest sanitizer now patches `addListener` in place on each native event instance (the move the storage relay already proved on `runtime.onMessage`), falls back to the shared event **prototype** when the instance is frozen (freezing an instance never freezes its prototype), and if both refuse it leaves the event native — an unsanitized `addListener` can throw on one bad pattern, which costs one call; a republished root costs every message the context would ever receive. The relay's own extension-page path already respected this (`8acef29`), and content scripts never enter the relay at all (E6), so no swap arises there. Two swappers remain in the shim for cases this session could not exercise — the frozen-root thaw at the shim head and the native-messaging root proxy — and both carry the same risk in an extension context; anyone touching them should read this entry first.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the webRequest sanitizer), `895e7a3`, `8acef29`; test `test/webrequest-global-identity.test.js`.
+
 ---
 
 ## F. UI & rendering
@@ -678,15 +690,16 @@ A side panel opened this way also arrives without the `?tabId=<n>` query a panel
 
 **Source.** `src/runtime/shim.ts` (`injectPopupSizing`), `src/runtime/safari-compat-shim.js` (the panel-doc block), `0601904`, `fb05734`, `bf77318`, `064812b` (and `b33698a` for full-page sizing); test `test/popup-tabid-query.test.js`.
 
-### F4. `contextMenus` `ftp://` patterns
+### F4. `contextMenus` patterns and contexts Safari's parser rejects
 
-**Quirk.** Safari's context-menu/match-pattern handling rejects `ftp://` document/target URL patterns.
+**Quirk.** Safari's `menus.create` throws on inputs Chrome accepts, and each throw aborts the caller, silently dropping the menu item. Three rejections are proven live: `ftp://` URL patterns ("'ftp://*/*' is not a valid pattern"), a host component on `file` patterns ("'file://*/*' is not a valid pattern" — Chrome treats `file://*/*` and `file:///*` as the same "any local file" match), and the MV2-era context aliases ("'page_action' is not a valid context"). TWP hits all three: its `updateContextMenu` re-creates its items on every tab event, every create threw, and the right-click entries simply never existed.
 
-**Symptom.** A `contextMenus.create` with an `ftp://` `documentUrlPatterns`/`targetUrlPatterns` entry fails.
+**Symptom.** A `contextMenus.create` with any of these fails and the item is missing; an extension that rebuilds its menu on tab activity floods the unified log with the same exception.
 
-**Handling.** viaduct **strips `ftp://` patterns** from `contextMenus` patterns for Safari. (`chrome.contextMenus` itself works natively on macOS Safari but is absent on iOS, the analyzer notes that separately.)
+**Handling.** The shim's create wrapper **strips `ftp://` patterns**, **rewrites `file://*/…` to the hostless `file:///…`** form Safari parses, and **maps `page_action`/`browser_action` contexts to `action`** — the same aliasing upstream WebKit has since adopted (`WebExtensionAPIMenusCocoa.mm`). `launcher` (Chrome OS only) is dropped; an item whose contexts sanitize to nothing is skipped rather than thrown on. (`chrome.contextMenus` itself works natively on macOS Safari but is absent on iOS, the analyzer notes that separately.)
 
-**Source.** `src/runtime/safari-compat-shim.js` (contextMenus pattern handling), `src/manifest/compat-data.ts`, `4a5cae9`.
+**Source.** `src/runtime/safari-compat-shim.js` (the menus create wrapper), `src/manifest/compat-data.ts`, `4a5cae9`, `cf96d63`; test `test/menus-ftp-pattern.test.js`.
+
 
 ---
 
