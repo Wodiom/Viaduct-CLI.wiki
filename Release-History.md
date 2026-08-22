@@ -1,12 +1,28 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.7**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.9**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.11.9, 2026-08-22
+
+**Theme: one extension that had stopped working in Safari, and the three separate reasons why.**
+
+- Never replace the global `chrome`/`browser` (`895e7a3`). WebKit does not hand a message to the listener you registered: on every dispatch it re-reads the frame's global `browser`, then `chrome`, and casts what it finds, and the cast only succeeds on Safari's own namespace object. The `webRequest` filter sanitizer used to republish both globals as `Object.create(native)` roots whenever Safari refused an in-place swap of the `webRequest` slot, and from that moment Safari skipped the context: listeners stayed registered, senders resolved `undefined` with no `lastError`, nothing was delivered. Live, that was TWP's content script asking the background to translate, so no page ever translated. The sanitizer now patches `addListener` on the event instance, or on the shared wrapper prototype when the instance is frozen, and leaves the globals alone; if neither patch takes it leaves the event native, because one bad filter throwing beats every inbound message being dropped. See [[Safari Quirks]] E15.
+- Accept the menu contexts and file patterns Safari rejects (`cf96d63`). `menus.create` throws on Chrome's MV2 context aliases (`'page_action' is not a valid context`) and on host-wildcard file patterns (`'file://*/*' is not a valid pattern`), and each throw silently drops the item. `page_action`/`browser_action` now map to `action` as current WebKit does, Chrome OS-only `launcher` items are skipped, and `file://*/*` is rewritten to the hostless form Safari's parser accepts.
+- Stop the light floor from beating an extension's own dark mode (`b42c3cf`). The injected color-scheme floor painted `html` as well as `body`, and an extension that picks its theme in JavaScript rather than CSS looks light-only to the detector. A rule like TWP's `html *{background-color:#181a1b!important}` can never match the root, so the canvas stayed white behind the app's dark UI: the options page rendered as a dark centre column with white margins, the popup as a dark strip on white. The floor now paints `body` only — a transparent `html` propagates the body background to the canvas, so a real light page still gets Chrome's white page and the extension's own rule wins as soon as it lands. Root-absolute stylesheet hrefs (`/css/app.css`) are also resolved from the extension root now, instead of being joined onto the page's directory and going unread. See [[Safari Quirks]] F2a.
+
+Verified in Safari 26 with a real conversion: TWP translates a Spanish Wikipedia article end to end, its action menu items are present, its options page and popup are uniformly dark with the OS in dark mode, and "Chrome extension source viewer" still renders black on white.
+
+## v1.11.8, 2026-08-22
+
+**Theme: installing without the host app taking the screen.**
+
+- Add `--background-launch` (`c74bd2b`). Installing has always finished with a plain `open` on the built host app, because launching it is what makes PlugInKit register the extension with Safari, and the side effect was the app's window landing on top of whatever you were looking at. With the flag the host app launches through `open -g -j` instead: registration is unchanged, nothing appears on screen, and the caller decides when to show the app. The unsigned path's Safari relaunch gets the same `-g` treatment. Nothing changes unless the flag is passed. See [[CLI Reference]].
 
 ## v1.11.7, 2026-08-21
 
