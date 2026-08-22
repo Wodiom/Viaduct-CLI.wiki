@@ -674,9 +674,19 @@ See [[Runtime Shim]] for the injected sizing/theme/download logic.
 
 **Symptom.** White-on-white or invisible content, light-only pages go unreadable in Safari dark mode (live: "Chrome extension source viewer" file list invisible; crxviewer source pane). `color-scheme:light` alone isn't enough: Safari sets the scheme but leaves the canvas transparent and the default text light.
 
-**Handling.** `injectShimIntoHtmlPages` detects theme-aware pages (`pageHandlesDarkMode`: any `prefers-color-scheme` / `color-scheme:` in the HTML **or** a same-dir linked stylesheet, or a `<meta name="color-scheme">`) and **leaves them untouched**. Every other (light-only) page gets a **floor** style, `:root{color-scheme:light}` plus `html,body{background:#fff;color:#000}` **without `!important`**: replicating Chrome's UA default so any explicit color the page's own CSS sets still wins.
+**Handling.** `injectShimIntoHtmlPages` detects theme-aware pages (`pageHandlesDarkMode`: any `prefers-color-scheme` / `color-scheme:` in the HTML **or** a linked local stylesheet, or a `<meta name="color-scheme">`) and **leaves them untouched**. A root-absolute `href` (`/css/app.css`) resolves from the extension root, not the page's directory, joining it onto the page directory pointed at a file that does not exist, so those stylesheets used to go unread. Every other (light) page gets a **floor** style, `:root{color-scheme:light}` plus `body{background:#fff;color:#000}` **without `!important`**: replicating Chrome's UA default so any explicit color the page's own CSS sets still wins.
 
 **Source.** `src/runtime/shim.ts` (`injectShimIntoHtmlPages`, `pageHandlesDarkMode`, `COLOR_SCHEME_MARKER`), `7acf2ca`.
+
+### F2a. One page, two themes: the light floor beat the extension's own dark mode
+
+**Quirk.** Not every extension declares its theme in CSS. TWP defaults to `darkMode: "auto"` and, when `matchMedia("(prefers-color-scheme: dark)")` reports dark, appends `html *, nav, #header{color:rgb(231,230,228)!important;background-color:#181a1b!important}` from JavaScript; Bitwarden and Tampermonkey ship their theme CSS inside the app bundle. Nothing in the markup or the linked stylesheets mentions a color scheme, so F2 classified those pages as light and applied the floor. (Safari still reports the real OS preference to `prefers-color-scheme` even with `color-scheme:light` on the root — verified on Safari 26 — so the extension's dark branch runs regardless.)
+
+**Symptom.** The page renders in two themes at once. `html *` matches the body but never the root, so the floor's `html` background stayed white behind the app's own dark UI: TWP's options page (a centered `max-width:1200px` body) came up as a dark column with white margins on both sides, and its popup as a dark strip on white.
+
+**Handling.** The floor paints `body`, not `html`. A transparent `html` propagates the body background to the canvas, so a genuinely light page still gets Chrome's white page, while any rule the extension applies to `body` — at load or later from JavaScript — wins on source order. Verified on the real TWP options page in Safari 26 with the OS in dark mode: white margins before, uniformly `#181a1b` after; "Chrome extension source viewer" still renders white with black text.
+
+**Source.** `src/runtime/shim.ts` (`COLOR_SCHEME_MARKER` style); test `test/color-scheme-inject.test.js`.
 
 ### F3. Side-panel-as-popup collapses to a tiny window
 

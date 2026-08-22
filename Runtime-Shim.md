@@ -224,7 +224,9 @@ Commit `8255ebc` introduced the CORS proxy; a 178-line `test/xhr-proxy.test.js` 
 
 ### Dark-mode page injection
 
-`injectShimIntoHtmlPages` also injects a `c2s-color-scheme` style (`:root{color-scheme:light}` + white background) into any page that doesn't already declare a color scheme, `pageHandlesDarkMode` checks the inline HTML, a `<meta name="color-scheme">`, and each linked local stylesheet before deciding. Extensions that never accounted for dark mode would otherwise render dark-on-dark or with a transparent background in Safari's dark appearance. Commit `7acf2ca`; test `test/color-scheme-inject.test.js`.
+`injectShimIntoHtmlPages` also injects a `c2s-color-scheme` style (`:root{color-scheme:light}` + a white `body`) into any page that doesn't already declare a color scheme, `pageHandlesDarkMode` checks the inline HTML, a `<meta name="color-scheme">`, and each linked local stylesheet (root-absolute hrefs resolve from the extension root, not the page's directory) before deciding. Extensions that never accounted for dark mode would otherwise render dark-on-dark or with a transparent background in Safari's dark appearance. Commit `7acf2ca`; test `test/color-scheme-inject.test.js`.
+
+The floor paints **`body`, never `html`**. Plenty of extensions choose their theme at runtime instead of in CSS — TWP's popup and options page append `html *{background-color:#181a1b!important}` when `matchMedia("(prefers-color-scheme: dark)")` reports dark, Bitwarden and Tampermonkey ship theme CSS inside the app bundle — and none of that is visible in the markup, so those pages are classified light. A floor on `html` is unbeatable there (`html *` matches the body, never the root): the canvas stayed white behind the app's own dark UI and the page rendered in two themes at once, e.g. TWP's centered 1200px options column dark with white margins either side. On `body` the same rule still whitens the canvas for a genuinely light page — a transparent `html` propagates the body background to the canvas — and the app's own rule wins the moment it lands. See [[Safari Quirks]] F2.
 
 ### The catch-all safety net (`75d6cd2`)
 
