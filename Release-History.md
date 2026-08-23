@@ -1,12 +1,23 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.11.9**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.12.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.12.0, 2026-08-23
+
+**Theme: debuggable conversions, and the two Safari behaviors between uBlock Origin and a usable install.**
+
+- Add `--debug` conversions and a `--logs` reader (`a10cbdf`). A debug conversion flips the shim's compiled-in trace gate at staging time and splices in a ring buffer persisting the last 2000 entries to `storage.local` under `__viaduct_debug_log__`; Safari keeps that store as SQLite on disk, so `viaduct --logs <name>` reads it back with Safari open. Release conversions carry no trace of the machinery. See [[CLI Reference]] and [[Testing and Debugging]].
+- Correct the sender on ports, where Safari's `sender` slot is a read-only exotic getter (`59d65b7`). The message path hands its corrected sender clone to listeners as an argument; `onConnect` delivers the Port itself, so the old `port.sender = fixed` assignment silently bounced off and connect-time privilege gates saw the raw value — uBlock's popup port never passed `origin === getURL('').slice(0,-1)` and the popup rendered blank. The wrapper installs the corrected sender in place where the slot allows it and otherwise substitutes a memoized delegating Port differing in `sender` alone; non-own-origin senders pass through native. See [[Safari Quirks]] B4.
+- Normalize `webRequest` frame types, anchored on the event prototype (`64a8ab9`). Safari labels every frame's document load `main_frame` with a raw 64-bit `frameId`, so uBlock's strict blocker replaced the tab with its interstitial over ad-iframe cookie syncs on every w3schools visit; the Chrome-impossible shape now reaches listeners as `sub_frame`. The patch lives on the shared event prototype because WebKit holds event wrapper objects weakly and hands later property accesses fresh, expando-free wrappers — an instance patch (even pinned) covered boot-time registrations and missed uBlock's post-boot `onResponseStarted`. See [[Safari Quirks]] D4a.
+- The analyzer stops claiming `userScripts` registrations are never injected (`ef96792`), untrue since the 1.9.0 emulation; the copy now names the real gaps (`document_start` timing, the USER_SCRIPT-world CSP exemption). A conversion-regression workflow (`9e92dd1`) runs typecheck, the suite, and an `--analyze --json` gate over synthesized MV2/MV3 fixtures on every push. The README was restructured and documents `--background-launch`, `--config`, `--list`, batch mode, and `--strict` with `--analyze` (`addad06`).
+
+Verified in Safari 26 with real conversions: uBlock Origin's popup renders its counters, six consecutive w3schools loads finish on w3schools with forty ad cookie-sync frames observed arriving normalized, and the strict-block interstitial still appears for a genuine top-level navigation to a listed tracker domain.
 
 ## v1.11.9, 2026-08-22
 
