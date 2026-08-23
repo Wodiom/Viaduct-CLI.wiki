@@ -13,6 +13,7 @@ viaduct <input> --analyze          # report only, no conversion
 viaduct --doctor                   # check local toolchain
 viaduct --list                     # list registered Safari Web Extensions
 viaduct --uninstall <AppName>      # remove a previously installed app
+viaduct --logs <name>              # dump a --debug build's persisted debug log
 ```
 
 ### What `<input>` accepts
@@ -84,6 +85,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | `--no-shim` | | off (shim on) | Do **not** generate/inject the compatibility shim (`src/convert.ts`: `generateShim: !values["no-shim"]`). See [[Runtime Shim]]. |
 | `--no-oauth-bridge` | | off (bridge on) | Do **not** wire the Safari OAuth / `externally_connectable` bridge (`src/runtime/oauth-bridge.ts`). |
 | `--keep-module` | | off (strips it) | Keep `background.type: "module"` instead of stripping it. Also affects `--analyze` (the preview honors this, so the previewed manifest matches an actual convert). |
+| `--debug` | | off | Emit the shim with debug tracing enabled: `shimSource({ debug: true })` flips the compiled-in `__C2S_DEBUG__` gate to `true` and splices the persistent ring-buffer logger (`src/runtime/debug-ring.js`) into the staged shim. Every gated trace then also lands in `storage.local` under `__viaduct_debug_log__` (last 2000 entries, writes batched ~1 s), tagged with a timestamp and a `background`/`content`/`page` context label. Read it with `--logs` or the console one-liner in [[Testing and Debugging]]. A default conversion carries **no** ring-buffer write path at all. Rejects `--no-shim` (exits `2`). Dev builds only. |
 | `--force` | | off | Convert despite blocking errors. Without it, a blocking issue count `> 0` aborts with a non-zero exit (`src/convert.ts`). |
 | `--strict` | | off | Treat warnings as blocking too (CI gate). Changes `countBlocking` to also count `warning`-severity issues (`src/analyze/report.ts` `countBlocking`). With `--analyze`, exits `1` if any warning/error remains. |
 
@@ -100,6 +102,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | Flag | Alias | Default | Description |
 |------|-------|---------|-------------|
 | `--doctor` | |, | Standalone mode, verify local toolchain (`xcrun`, `safari-web-extension-packager`, `xcodebuild`, `plutil`, `pluginkit`, `ditto`, `osascript`, `lsregister`). See [Standalone modes](#standalone-modes). |
+| `--logs` | `<name>` |, | Standalone mode, dump the persisted `__viaduct_debug_log__` ring buffer of an installed `--debug` build. `<name>` matches the app name or bundle id (case/punctuation-insensitive) against Safari's on-disk extension storage at `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/<bundle-id>.Extension (<team>)/LocalStorage.db`; the WAL trio is snapshotted to a scratch dir and queried read-only, so Safari can stay open. See [Standalone modes](#standalone-modes). |
 | `--quiet` | `-q` | off | Suppress progress messages. Warnings and errors still print. Ignored when `-v` is also present (`setQuiet(quiet && !verbose)`). |
 | `--verbose` | `-v` | off | Verbose output. |
 
@@ -114,7 +117,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 
 ## Standalone modes
 
-These modes run before the conversion path and do not take an input archive the usual way. They are checked in `main()` in this order: `--version`, `--help`, `--doctor`, `--list`, `--uninstall`. The first one present wins.
+These modes run before the conversion path and do not take an input archive the usual way. They are checked in `main()` in this order: `--version`, `--help`, `--doctor`, `--list`, `--uninstall`, `--logs`. The first one present wins.
 
 | Mode | What it does | Exit behavior |
 |------|--------------|---------------|
@@ -123,6 +126,7 @@ These modes run before the conversion path and do not take an input archive the 
 | `--doctor` | Runs the toolchain checks listed under [Diagnostics](#diagnostics); prints `ok`/`fail` per tool with an install hint. | `0` if **all** checks pass, `1` if any fail. |
 | `--list` | Lists registered Safari Web Extensions (bundle id + path); prints a friendly note if none. | Always `0`. |
 | `--uninstall <name>` | Removes `<name>.app` from the install dir and unregisters it from Safari (`uninstallFromSafari`). Honors `--install-dir`. An empty name exits `1`. | `0` on success, `1` on failure. |
+| `--logs <name>` | Prints one line per persisted debug-log entry (`ISO time [context] message`) for the installed extension matching `<name>` (`src/runtime/debug-logs.ts`). An empty name, no match, an ambiguous match, or an extension without a recorded log exits `1` with the reason (the last one names `--debug` as the fix). | `0` on success, `1` on failure. |
 
 <a id="config-file"></a>
 ### Config file (`--config`)
@@ -139,7 +143,7 @@ These modes run before the conversion path and do not take an input archive the 
 ```
 
 - **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
-- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `force`, `strict`, `verify`, `clean`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `temp-load`) are **not** persistable.
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`) are **not** persistable.
 - **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
 - Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
 - **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.

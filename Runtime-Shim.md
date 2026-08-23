@@ -254,14 +254,16 @@ A page's own layout is authoritative; viaduct only ensures it isn't *smaller* th
 
 ---
 
-## Diagnostics: `__C2S_DEBUG__`
+## Diagnostics: `__C2S_DEBUG__` and the ring buffer
 
-Two gated diagnostic mechanisms exist, both off by default so a shipped extension never logs to the user's console:
+Three gated diagnostic mechanisms exist, all off by default so a shipped extension never logs to the user's console or writes trace state:
 
-- `__C2S_DEBUG__` (top of file, `false`), flip to `true` to trace proxy/fetch routing decisions to Web Inspector.
+- `__C2S_DEBUG__` (top of file, `false`) gates the trace lines (proxy/fetch routing decisions, the early-abort warning) to Web Inspector. `viaduct --debug` flips it to `true` at staging time — `shimSource({ debug: true })` rewrites the declaration by the same exact-string split/join the proxy-config token uses.
+- The same `--debug` emit splices `src/runtime/debug-ring.js` over a marker line under the gate: a persistent ring buffer that mirrors every gated trace (including `cdpLog` lines from the CDP emulation) into `storage.local` under `__viaduct_debug_log__` — `{ t, ctx, msg }` entries, `background`/`content`/`page` context labels, writes batched ~1 s, capped at the last 2000, every failure swallowed. The tee points check `typeof __C2S_DEBUG_WRITE__ === "function"`, which only a debug emit defines, so a default emit contains **no ring-buffer write path at all** (the marker stays an inert comment). Read it back with `viaduct --logs <name>` or from any extension console; see [[Testing and Debugging]].
 - The `__c2sDiagMsgs` / `__c2sDiagConn` recorders, append the last ~30 `onMessage`/`onConnect` events to `chrome.storage.local`, readable from the background console.
 
 These belong to viaduct's debug protocol; see [[Testing and Debugging]] for how to enable and read them.
+
 
 ---
 

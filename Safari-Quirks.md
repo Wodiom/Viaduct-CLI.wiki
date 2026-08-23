@@ -200,9 +200,11 @@ window.location.href.includes(getExtensionURL("/"))           // Honey
 
 Resource loading pins one end of it down: Safari's resource server is case-sensitive on the host, so a lowercased `fetch(getURL("manifest.json"))` 404s with "TypeError: Load failed" and takes the background's init with it (live on Grammarly).
 
-**Symptom.** Whichever side loses the comparison fails silently. viaduct lowercased the host for the empty and root args only (`getURL("")`, `getURL("/")`) and kept Safari's real case for resource paths, which satisfied uBlock's origin check and broke Honey's page check. Honey's popup uses that check to decide whether it is the popover; with it false the popup treated its own href as the current page URL, sent every message without a `data.tabId`, and its background rejects those on the first line. Blank popup, no error on either side.
+**Symptom.** Whichever side loses the comparison fails silently. An early build lowercased the host for the empty and root args (`getURL("")`, `getURL("/")`), which satisfied uBlock's origin check and broke Honey's page check. Honey's popup uses that check to decide whether it is the popover; with it false the popup treated its own href as the current page URL, sent every message without a `data.tabId`, and its background rejects those on the first line. Blank popup, no error on either side.
 
-**Handling.** `getURL` returns Safari's real case for every argument, and the odd one out is fixed on the receiving end instead: `senderWithFixedUrl` aligns `sender.origin` to `getURL("")` on the clone it already hands listeners. In-place mutation does not stick, because Safari's sender is an exotic getter returning a fresh object per read, but the clone's does.
+**Handling.** `getURL` lowercases the host for the **exactly-empty argument only** — the `getURL("")` form exists solely to build an origin string, and Safari reports every real origin lowercase, so the lowercase form is the one both sides of an origin equality can meet at. Every other argument, including `"/"`, keeps Safari's real case: Honey compares `location.href` against `getURL("/")`, and Safari's resource server is case-sensitive on the host, so a lowercased resource path 404s. The remaining mismatch is fixed on the receiving end: `senderWithFixedUrl` aligns `sender.origin` to the lowercase canonical origin on the clone it hands message listeners. In-place mutation of the sender does not stick, because Safari's sender is an exotic getter returning a fresh object per read, but the clone's does.
+
+Ports needed their own path: a port's `sender` is the same fresh-object-per-read getter, but unlike a message listener there is no argument slot to hand the clone through — `onConnect` delivers the Port itself, and bundles read `port.sender` off it at connect time to decide privilege (uBlock: `origin !== undefined ? origin === getURL('').slice(0,-1) : url.startsWith(…)`, where the url fallback can never pass against the uppercase `sender.url`). The onConnect wrapper now installs the corrected sender on the native port where the slot allows it (plain assignment, then `defineProperty` with `writable: true`, because bundles assign `port.sender = undefined` from strict-mode modules and a read-only slot would throw inside their handler), and where Safari refuses both it substitutes a memoized delegating Port that differs in `sender` alone — same object for every listener, and the port argument in its `onMessage`/`onDisconnect` callbacks is swapped for the wrapper so identity-keyed bookkeeping (`Map`, `indexOf`) keeps matching. A sender not on the extension's own origin passes through on the untouched native port, so a web page can never be handed a privileged origin. Test: `test/port-sender-origin.test.js`.
 
 **Source.** `src/runtime/safari-compat-shim.js` (`patchGetURL`, `senderWithFixedUrl`), `bf014e0`; test `test/geturl-host-case.test.js`.
 
@@ -285,13 +287,23 @@ answered with nothing on all twelve retries. Storage also outlives the backgroun
 torn down, so an injector that runs before the background has woken still finds the
 scripts.
 
-**What this still does not fix.** A manager that builds its own script sandboxes gets
-its runtime injected but not wired up. Tampermonkey publishes `content.js` and `page.js`
-through this API; `content.js` installs a `pagejs` setter on a sandbox global it creates
-via its own bridge, and `page.js` is an assignment meant to trip that setter from inside
-that sandbox. Evaluating them in the isolated world assigns where no setter is
-listening, so the runtime loads and nothing happens. Matching that means reimplementing
-how Tampermonkey expects a browser to hand scripts to its sandboxes.
+**What this still does not fix.** Both Tampermonkey builds still run no userscripts, but
+the earlier explanation here — that its `content.js` installs a `pagejs` setter on a
+sandbox global of its own making that the isolated world can never satisfy — was wrong.
+That code path is Tampermonkey's Firefox branch, gated on
+`chrome.userScripts.onBeforeScript`, which neither Chrome nor Safari has; it never runs
+here. The Chrome-path handshake is a plain shared-global exchange (`page.js` does
+`this.pagejs = fn`, `content.js` reads the same global or installs a setter on it), and
+the injector already satisfies it: both scripts evaluate via indirect eval into one
+isolated-world global in registration order, which `test/userscripts-injection.test.js`
+asserts with Tampermonkey's real registration payloads. What actually remains open, in
+likelihood order: the injector runs only after an async `storage.local` read plus
+polling, so `document_start` scripts arrive late and Tampermonkey classifies its own
+injection as `"late"`; `configureWorld({csp})` is a no-op, so the page's CSP still
+applies where Chrome's USER_SCRIPT world is exempt; and Tampermonkey's `raw` sandbox
+keeps using a detached `<iframe>`'s realm, which WebKit may discard where Blink keeps it
+alive. Its Settings → Sandbox mode set to `DOM` avoids the detached realm entirely and
+is the first thing to test with a `--debug` build.
 
 **Source.** `src/runtime/safari-compat-shim.js`, `src/runtime/shim.ts`
 (`wireUserScriptsContentScript`), `62ec130`.
@@ -400,11 +412,25 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Quirk.** WebKit decides each network request **before** extension JavaScript runs and **ignores the blocking return value**. The decision happens below JS, so no shim can change it.
 
-**Symptom.** Ad/content blockers built on blocking `webRequest` (e.g. full uBlock Origin) **cannot block network requests** in Safari. The extension still installs and its cosmetic/element-hiding features still run.
+**Symptom.** Ad/content blockers built on blocking `webRequest` (e.g. full uBlock Origin) **cannot block subresource requests** in Safari: `{cancel: true}` for a script, image or frame is ignored and the request goes out. The extension still installs and its cosmetic/element-hiding features still run.
+
+One class of blocking survives, because it never depended on the return value: a blocker that enforces a **main-frame** decision imperatively through the tabs API keeps working. uBlock's strict blocking is that shape — `onBeforeRootFrameRequest` calls `vAPI.tabs.replace(tabId, 'document-blocked.html?…')` and returns `{cancel: true}` only in addition (`js/traffic.js`), so on Safari the observation-only `webRequest` event still fires, the filter still matches, and the tab is replaced with uBlock's interstitial. Verified live: a w3schools ad's cookie-sync navigation to `sync.richaudience.com` was strict-blocked by `||richaudience.com^` from Peter Lowe's list. It is a soft block — the request leaves before the tab is replaced — and it covers whole-page navigations only.
 
 **Handling.** The analyzer detects this class of extension and reports it as an **`error`** (not silently). The remediation: convert the extension's `declarativeNetRequest` build instead, e.g. **uBlock Origin Lite** (uBOL), because Safari honors DNR rulesets, so uBOL blocks for real once converted.
 
 **Source.** `src/analyze/analyze.ts` (blocking-webRequest flag), README "Limitations", `dbe3442`, `644e97e`.
+
+### D4a. `webRequest` labels iframe document loads `main_frame`
+
+**Quirk.** Safari delivers **every frame's document load** to `webRequest` with `type: "main_frame"` — `"sub_frame"` is never reported. Measured live (macOS 26, probe extension): an iframe load arrives as `{type: "main_frame", frameId: 30064771073, parentFrameId: 4294967298, tabId: <real>}`, where `frameId` is WebKit's raw 64-bit FrameIdentifier and `parentFrameId` matches no frameId the API ever reports; a true top-level load arrives as `{type: "main_frame", frameId: 0, parentFrameId: -1}`. `webNavigation.onCommitted` for the **same frame** reports `parentFrameId: 0` correctly, so the mislabel is specific to `webRequest`. Safari also omits Chrome's `initiator`, `frameType`, and `originUrl` fields.
+
+**Symptom.** Any bundle that gates top-level-navigation logic on `type === "main_frame"` fires it for every ad iframe on the page. uBlock Origin's strict blocker is exactly that shape (`onBeforeRequest` routes `main_frame` to `onBeforeRootFrameRequest`, which replaces the tab with `document-blocked.html` through the tabs API — see D4), so visiting w3schools.com got the whole tab replaced by the interstitial over an ad iframe's cookie-sync navigation to `sync.richaudience.com`. In Chrome that sync stays invisible inside the iframe.
+
+**Handling.** The webRequest sanitizer's listener wrapper normalizes the Chrome-impossible shape: `type === "main_frame"` with a nonzero `frameId` (Chrome's main frame is always `frameId` 0) is delivered to the listener as `"sub_frame"` on a shallow clone; everything else passes through with object identity preserved, and the native details object is never mutated. `parentFrameId` is left as Safari gave it — the real parent cannot be resolved at `onBeforeRequest` time, and `webNavigation` (which bundles use for frame hierarchy) already reports it correctly.
+
+The first two versions of this fix looked correct and still lost, and the reason is a WebKit behavior worth knowing on its own. WebKit materializes each `webRequest` event as a **lazy wrapper object it holds only weakly**: patch `addListener` as an own property on the instance and the patch lives exactly as long as that wrapper. Measured live inside a converted uBlock background: all nine events audited sanitized at init and native again five seconds later, with `chrome.webRequest` itself unchanged the whole time. Pinning the patched wrappers in a shim-lifetime array was not enough either — the pin keeps *our* wrapper alive, but WebKit's weak wrapper cache can still hand a later property access a **fresh** event object with no expando, which is exactly what uBlock's post-boot registrations got: it registers `onBeforeRequest` at boot (patched wrapper, normalized — which made the bug look fixed) and `onResponseStarted` seconds later once filter lists load (fresh wrapper, native `addListener`, raw `main_frame`), and that second listener's own strict-block path (`onResponseStarted` → `onBeforeRootFrameRequest`, `traffic.js`) replaced the tab. Blocked 5 of 5 loads on the pinned build. The durable fix is to patch `addListener` (and `removeListener`/`hasListener`) on the **shared event prototype**, which fresh wrappers inherit from; the RequestFilter shape (`args[1].urls` an array) keeps the prototype wrapper transparent for non-webRequest events, and filterless registrations are still covered by the per-instance patch while it lives. Verified: 6 of 6 w3schools loads clean with 40 sync dispatches observed normalized during them. Any shim patch that installs an own property on a lazily-materialized WebKit API object has this failure mode — anchor on the prototype.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the webRequest sanitizer's `normalizeListener`); test `test/webrequest-frame-type.test.js`.
 
 ### D5. Third-party extension origin → auth/CORS failures
 

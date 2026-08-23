@@ -122,7 +122,7 @@ When a converted extension misbehaves **in Safari**, the failure is usually a Sa
 
 2. **Drive diagnostics from the background-page console.** The **background-page console is reliable; the popup/popover console relay is flaky** and will mislead you. Open **Safari → Develop → Web Extension Background Pages** and work from there.
 
-3. **Use `__C2S_DEBUG__` to capture structured state.** The shim has a `__C2S_DEBUG__` flag at the top of `src/runtime/safari-compat-shim.js` (`var __C2S_DEBUG__ = false;`), and diagnostic traces are gated behind it, the tracer reads `DBG = (typeof __C2S_DEBUG__ !== "undefined") && __C2S_DEBUG__` and stays silent unless it's flipped on. For a diagnostic build, flip it on and have the shim **write structured state to `chrome.storage.local`**, then read that back from the background-page console. **Flip `__C2S_DEBUG__` OFF and strip the temporary traces before committing.** See [[Runtime Shim]] for the flag and the traced sections.
+3. **Convert with `--debug` to capture structured state.** The shim's diagnostic traces are gated behind `__C2S_DEBUG__` (top of `src/runtime/safari-compat-shim.js`, `var __C2S_DEBUG__ = false;`; the tracer reads `DBG = (typeof __C2S_DEBUG__ !== "undefined") && __C2S_DEBUG__` and stays silent otherwise). `viaduct <input> --debug` flips that gate at staging time and splices in a persistent ring-buffer logger, so every gated trace reaches both the Inspector console **and** `storage.local` under `__viaduct_debug_log__` — see [The --debug build](#the-debug-build) below for reading it back. No hand-edited source, no custom build; a plain re-convert without the flag ships a shim with no trace or ring-buffer path at all. See [[Runtime Shim]] for the gate and the traced sections.
 
 4. **Trace the failing flow link by link, not the end symptom.** Chain it out: outcome → did the request reach the background port → did the background post a reply → is the privileged flag set → what are the *exact string values* being compared. Each link narrows the cause to a single fact instead of a vague symptom.
 
@@ -139,6 +139,33 @@ When a converted extension misbehaves **in Safari**, the failure is usually a Sa
 7. **Distinguish shim-fixable from platform limits.** Some failures are Safari or extension-internal, **not converter bugs**: **WebAuthn / passkey RPID mismatches, WASM-SDK chunk loaders, and webfont CSP refusals.** Document them and move on; don't chase them as if the shim could fix them.
 
 8. **After the session, write it up.** Record a per-extension report and keep the `README.md` status table current (see below).
+
+
+<a id="the-debug-build"></a>
+### The --debug build and its persistent log
+
+`viaduct <input> --debug` stages the shim with tracing on and a ring buffer that survives the very teardowns the console cannot: entries are `{ t, ctx, msg }` (epoch-ms timestamp, a `background`/`content`/`page` context label, the trace line), batched behind a ~1 s timer so logging never hammers `storage.local`, and capped at the **last 2000** under the reserved key `__viaduct_debug_log__` (same naming convention as `__viaduct_bookmarks__`). The writer swallows every failure — a broken storage backend costs log entries, never the extension. The debug emit also sets the `__C2S_DEBUG` global, so the OAuth-bridge templates' call-time diagnostics ([below](#the-oauth-bridge-reports-its-own-hops)) light up in every context the shim reaches without a console visit. (`world:"MAIN"` page scripts don't load the shim, so `page-bridge.js` still needs the manual `window.__C2S_DEBUG = true`.)
+
+Two ways to read the log back:
+
+**From outside Safari** — the same on-disk store the auth log lives in (see [below](#every-auth-flow-leaves-a-record-you-can-read-afterwards)):
+
+```bash
+viaduct --logs <app-or-bundle-id>     # e.g. viaduct --logs "TWP Translate Web Pages"
+```
+
+prints one line per entry (`ISO time [context] message`), matching `<name>` case- and punctuation-insensitively against the storage directories under `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/`. It snapshots the SQLite WAL trio to a scratch dir and queries read-only, so Safari can stay open.
+
+**From any extension console you can reach** (including the popup's, when the background console is the thing you can't get at):
+
+```js
+chrome.storage.local.get("__viaduct_debug_log__", r => {
+  const log = r.__viaduct_debug_log__ || [];
+  console.log(log.map(e => `${new Date(e.t).toISOString()} [${e.ctx}] ${e.msg}`).join("\n"));
+});
+```
+
+A `--debug` build is a diagnostic artifact: it logs request URLs and trace state a shipped extension must not. Convert again without the flag before distributing anything.
 
 ### When you can't get at the background console
 
@@ -276,7 +303,7 @@ They were introduced in commit **`7bd822d`** *"docs: add per-extension Safari te
 
 ### See also
 
-- [[Runtime Shim]], `safari-compat-shim.js`, the `__C2S_DEBUG__` flag, and the traced sections
-- [[CLI Reference]], `--uninstall`, `--install`, `--force`, `--clean`, `--doctor`
+- [[Runtime Shim]], `safari-compat-shim.js`, the `__C2S_DEBUG__` gate, the ring-buffer logger, and the traced sections
+- [[CLI Reference]], `--debug`, `--logs`, `--uninstall`, `--install`, `--force`, `--clean`, `--doctor`
 - [[Build and Install]], the reinstall cycle and verifying the shim reached the installed `.appex`
 - [[Architecture]], the pipeline and the build-before-`dist/` rule
