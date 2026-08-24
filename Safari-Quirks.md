@@ -736,6 +736,21 @@ A side panel opened this way also arrives without the `?tabId=<n>` query a panel
 
 **Source.** `src/runtime/safari-compat-shim.js` (the menus create wrapper), `src/manifest/compat-data.ts`, `4a5cae9`, `cf96d63`; test `test/menus-ftp-pattern.test.js`.
 
+### F5. The popover cannot scroll its own main frame
+
+**Quirk.** Safari sizes the action popover from the document and caps it (600px tall on a standard display), and past that cap the frame does not scroll. Measured on Replace AI Translator API in Safari 26: the popover viewport was `360x600`, the document `989` tall, and both `window.scrollTo(0, 400)` and `documentElement.scrollTop = 400` left the offset at `0`. Chrome scrolls the same popup normally, so nothing in the extension's CSS accounts for this.
+
+Two timing details matter. The frame reports a **1px viewport** until Safari has sized the popover, some time after `DOMContentLoaded`, and the popover height is derived from the document height — so a `100vh` cap on the content feeds straight back into the number it was measured against. Applied at 1px, that loop latches and the whole popup collapses to a sliver that never recovers (observed while building the fix).
+
+**Symptom.** The popup renders correctly and is simply cut off at 600px. There is no scrollbar, the wheel and the trackpad do nothing, no error appears anywhere, and everything below the cut is unreachable. On the extension above that was the whole options group in the Translate tab and most of the provider list in API settings.
+
+**Handling.** A **nested** scroller still scrolls, so the shim hands the overflow to `<body>`: `<html>` gets `overflow:hidden` (without it, CSS propagates the body's overflow to the viewport instead of applying it to the body box, css-overflow-3 §3.5, and nothing scrolls after all), and `<body>` gets `overflow-y:auto` plus a `max-height` in **pixels**, read off the settled frame. The declarations go on `element.style` rather than into an injected `<style>`: CSSOM writes are exempt from CSP, and inline `!important` beats the app's own sheet, which these popups need since they set `body{overflow:hidden}` for Chrome's scrolling main frame.
+
+It is gated twice, because making `<body>` a scroll container has a cost — an absolutely-positioned menu that used to grow the popover now scrolls inside it. It runs only on the popover document, and only once the frame has *proven* it cannot scroll a document that overflows it: a viewport under 80px is treated as not-yet-sized rather than as a verdict, and a frame that moves when probed is latched as scrollable and left alone forever. A popup that fits, or one that already manages its own inner scroller (so the root never overflows), is never touched.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the popover scroll-rescue block); test `test/popover-scroll-rescue.test.js`.
+
+
 
 ---
 
@@ -752,6 +767,25 @@ The MV3→background-page conversion (A1) has to reproduce the service-worker en
 **Handling.** `hoistImportScripts`/`neutralizeImportScripts` resolve each `importScripts` target and emit it as a **classic `<script>` in `background.html` before the SW module** (the imported files are self-contained IIFEs that just need global scope first), then **neutralize** the calls in the SW to `void 0` so the now-undefined global is never invoked. Done depth-first (a hoisted file may itself call `importScripts`), balanced-paren aware (so `importScripts(o.p+o.u(t))` is replaced whole, not truncated at the first `)`), and receiver-aware (`self.importScripts(...)`, aliased globals). CSP-safe and generic.
 
 **Source.** `src/runtime/shim.ts` (`hoistImportScripts`, `neutralizeImportScripts`, `convertServiceWorkerToBackgroundPage`), `fc49074`, `e8830e0`.
+
+### G1a. A root-absolute `importScripts` target resolved to nowhere
+
+**Quirk.** Not Safari's, viaduct's: a bug in the G1 hoist, found on Replace AI Translator API 1.0.21. Its worker sits in `src/` and imports its libraries by **root-absolute** path:
+
+```js
+if (typeof importScripts === "function") {
+  importScripts("/src/lib/actions.js", "/src/lib/lang.js", "/src/lib/model-pricing.js",
+                "/src/lib/providers.js", "/src/lib/stream.js");
+}
+```
+
+`importScripts` resolves each URL against the worker's own location, so a leading `/` means the extension root. The hoist instead joined every literal onto the worker's directory, and `join("src", "/src/lib/actions.js")` is `src/src/lib/actions.js`, which exists nowhere. Unresolved targets are skipped — while the call is neutralized regardless, because an unresolved target must not be left to throw on the undefined global. So the libraries were dropped and the `importScripts` line that would have loaded them was gone too. Only bites a worker in a subdirectory: for a root-level one, `join(".", "/a.js")` normalizes to `a.js` and the bug cancels itself out.
+
+**Symptom.** `background.html` lists the shim, the polyfill and the worker, and none of the libraries. The background still boots and still answers, so nothing looks dead: every handler just throws on the first missing global and answers with the extension's own error envelope. Live, the popup asked for its settings and got `{ok:false, error:"exception"}` back in 11 ms, left `state.settings` at `null`, and every later click read a property off it and threw. Picking an API provider did nothing at all, with no error visible in the popup and a background that looked healthy.
+
+**Handling.** `neutralizeImportScripts` resolves a leading `/` from the extension root and everything else from the worker's directory. Worth knowing for the next bug in this area: hoisting and neutralizing are separate decisions, so a resolution failure never announces itself — it silently strips code the extension needs.
+
+**Source.** `src/runtime/shim.ts` (`neutralizeImportScripts`); test `test/importscripts-root-absolute.test.js`.
 
 ### G2. Webpack chunk pre-registration & subdir SW polyfill path
 
