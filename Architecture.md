@@ -76,7 +76,7 @@ src/
 | --- | --- |
 | `download.ts` | `downloadExtension(url)`, recognizes a Chrome Web Store detail URL (`extractStoreId` → `crxEndpoint`) or a direct `.crx`/`.zip` link, follows redirects, and sniffs the payload by magic bytes into a local file. |
 | `extract.ts` | `extractExtension(input)`, unzips a `.zip`/`.xpi`, converts a `.crx` to a zip (`crxToZip`, stripping the CRX header and reading its public key), sniffs the archive kind, guards against zip path-escape, and locates the real manifest root. |
-| `stage.ts` | `stageExtension(...)` copies only manifest-referenced files into `<output>/staged_extension/`. Also hosts the **staged-source rewrites** applied before shimming: `inlineImmutableEnums`, `rewriteRuntimeIdUrlMatchers`, `rewriteChromeSchemeLiterals`, `rewriteSelfPageExtensionUrls`, `guardAncestorOriginsAccess`, and `stripDanglingSourcemaps`. |
+| `stage.ts` | `stageExtension(...)` copies only manifest-referenced files into `<output>/staged_extension/`. Also hosts the **staged-source rewrites** applied before shimming: `inlineImmutableEnums`, `rewriteRuntimeIdUrlMatchers`, `rewriteChromeSchemeLiterals`, `rewriteSelfPageExtensionUrls`, `guardAncestorOriginsAccess`, `guardGeckoSettingsAccess`, and `stripDanglingSourcemaps`. |
 | `icons.ts` | `synthesizePlaceholderIcons(...)`, hand-writes solid-color PNGs (its own CRC32 + chunk encoder, no image lib) when the manifest ships no icons, seeded from the app name. |
 
 ### `manifest/`
@@ -130,6 +130,7 @@ rewriteRuntimeIdUrlMatchers         input/stage.ts     → strip `runtime.id +` 
 rewriteChromeSchemeLiterals         input/stage.ts     → "chrome-extension:" → "safari-web-extension:"
 rewriteSelfPageExtensionUrls        input/stage.ts     → self-page URLs → runtime.getURL
 guardAncestorOriginsAccess          input/stage.ts     → guard ancestorOrigins[0] reads
+guardGeckoSettingsAccess            input/stage.ts     → optional-chain browser_specific_settings.gecko reads
 deriveProxyHosts                    runtime/shim.ts    → hosts the shim/native handler may proxy
 writePolyfill + writeShim           runtime/shim.ts    → drop the polyfill + compat shim files
 injectShimIntoHtmlPages             runtime/shim.ts    → prepend shim(+polyfill) into every HTML page

@@ -118,7 +118,7 @@ The file is organized as a long series of `// chrome.<api> — …` sections. Ea
 | `permissions` | Reports all manifest-declared permissions/hosts as granted | Safari grants them up front |
 | `webRequest` | Backfills events; filters listener URLs to watchable schemes by patching `addListener` on the event instance or its prototype — never by republishing the global roots ([[Safari Quirks]] E15) | Observation-only on macOS; native `addListener` throws on exotic scheme filters, the root's `webRequest` slot silently refuses overrides, and dispatch dies for any context whose global `chrome`/`browser` is not the native object |
 | `declarativeContent` | Matcher constructors stubbed | Constructed at module-eval |
-| `declarativeNetRequest` | Backfills enums + `onRuleMatchedDebug`; **strips `modifyHeaders` rules** from `updateSession/DynamicRules` | A `modifyHeaders` rule **crashes the whole Safari browser** (WebKit SQLite null-deref) |
+| `declarativeNetRequest` | Backfills enums + `onRuleMatchedDebug`; **drops `modifyHeaders` rules** from `updateSession/DynamicRules`, catches a synchronous throw out of the call, and retries a rejected batch rule by rule | Safari accepts header rules and never applies them, and an off-allowlist header name makes the call *throw*, killing the extension's whole rule registration ([[Safari Quirks]] D1) |
 | `alarms` | Hardened for temp-loaded/background-page contexts | Present but flaky in some contexts |
 | `idle` | Derives real idle from user activity in a document context |, |
 | `downloads` | Real download via a synthesized `<a download>` / blob re-typing; in-memory item registry | No downloads API |
@@ -209,7 +209,7 @@ Where a namespace has no Safari equivalent but callers do more than probe it, th
 
 ### The native-host CORS / auth proxy
 
-Safari sets the request `Origin` to `safari-web-extension://<uuid>`, which an extension's backend may reject (org CORS allowlist keyed on the Chrome origin). `Origin`/`sec-fetch-*` are forbidden headers JS cannot set, and a DNR `modifyHeaders` rule crashes Safari, so the **only** way to send the Chrome origin is out-of-process. The shim wraps `fetch` and `XMLHttpRequest`: when a request to a **manifest-derived backend host** is blocked in-browser (network error / 401 / 403), it retries through the Swift containing-app host via `runtime.sendNativeMessage`, which fetches server-side with the spoofed origin and no CORS.
+Safari sets the request `Origin` to `safari-web-extension://<uuid>`, which an extension's backend may reject (org CORS allowlist keyed on the Chrome origin). `Origin`/`sec-fetch-*` are forbidden headers JS cannot set, and Safari's DNR ignores header rules entirely, so the **only** way to send the Chrome origin is out-of-process. The shim wraps `fetch` and `XMLHttpRequest`: when a request to a **manifest-derived backend host** is blocked in-browser (network error / 401 / 403), it retries through the Swift containing-app host via `runtime.sendNativeMessage`, which fetches server-side with the spoofed origin and no CORS.
 
 The host list and origin are computed at build time by `deriveProxyHosts(manifest)` (from `host_permissions`, `externally_connectable.matches`, and CSP `connect-src`) and baked into the `__C2S_PROXY_CONFIG__` placeholder, nothing in the runtime is extension-specific. A background context proxies directly; a page/side-panel relays through the SW via a `{__c2sProxyRelay}` handler. Two subtleties:
 
@@ -288,7 +288,7 @@ If the extension **already ships its own** `browser-polyfill.min.js` (uBlock Ori
 
 - [[OAuth Bridge]], a separate but adjacent runtime piece; the shim stubs `chrome.identity` inert, and the OAuth bridge supplies the real interactive flow.
 - [[Manifest Transform]], how `background.service_worker` becomes `background.page`, and where `deriveProxyHosts` reads from.
-- [[Safari Quirks]], the catalog of underlying Safari/WebKit behaviors (frozen namespaces, casing, the `modifyHeaders` crash) the shim works around.
+- [[Safari Quirks]], the catalog of underlying Safari/WebKit behaviors (frozen namespaces, casing, inert DNR header rules) the shim works around.
 - [[Conversion Pipeline]], where shim writing, HTML injection, SW conversion, and popup sizing sit in the overall staging flow.
 - [[Testing and Debugging]], the test suite (`xhr-proxy`, `webpack-chunk-preregister`, `color-scheme-inject`, `offscreen-response`, `scheme-rewrite`, …) and the `__C2S_DEBUG__` diagnostic protocol.
 - [[CLI Reference]], `--no-shim` and related flags.

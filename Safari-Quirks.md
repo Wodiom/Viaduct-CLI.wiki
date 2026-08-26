@@ -378,15 +378,35 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 
 See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations and FAQ]] for the reporting.
 
-### D1. `modifyHeaders` crashes the WebKit rule loader
+### D1. `modifyHeaders` rules are accepted and never applied
 
-**Quirk.** A `declarativeNetRequest` ruleset containing a **`modifyHeaders`** action crashes the *whole browser*, reading the rule back from its SQLite store null-derefs in `WebExtensionContext::loadDeclarativeNetRequestRules → getRulesWithRuleIDs` (EXC_BAD_ACCESS).
+**Quirk.** Safari takes a `modifyHeaders` rule, stores it, hands it back — and never acts on it. Measured on **Safari 26.6.2 / macOS 26.6.2**, from a converted extension holding all-website access, with the headers read off a server rather than inferred:
 
-**Symptom.** Safari crashes when the extension's ruleset loads. Header-rewriting use cases (e.g. a CORS bypass) can't run at all.
+| step | result |
+|---|---|
+| `updateSessionRules` with a header rule | resolves |
+| `updateDynamicRules` with the same rule | resolves |
+| `getSessionRules` / `getDynamicRules` | list the rule back verbatim |
+| main-frame navigation to the matched host | Safari's own `User-Agent`, no `Referer` override |
+| page-context `fetch()` to the matched host | Safari's own `User-Agent` |
+| subresources (script / image / XHR) on that page | Safari's own `User-Agent` |
+| **`block` rule registered in the same call** | **blocks** |
 
-**Handling.** viaduct strips `modifyHeaders` rules from **both** paths: static `rule_resources` files are filtered on disk by `applyDnr` (they never pass through the shim), and the runtime shim strips them from dynamic `updateSessionRules`/`updateDynamicRules` calls. `block`/`redirect`/`allow`/`upgradeScheme` rules pass through untouched. A note is emitted.
+That last row is the control: the rule list *is* compiled and live, so this is not a host-access or timing artifact. The header action specifically does nothing. WebKit has the plumbing (`_WKWebExtensionDeclarativeNetRequestRule.mm:780` maps the action to the content-extension `modify-headers` type; `ModifyHeadersAction::applyToRequest` walks `requestHeaders`), it just never reaches a real request in a WebExtension content rule list.
 
-**Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, README "Limitations".
+Three further limits, from the same source files, in case that ever changes:
+
+1. **Header names go through a fixed 93-name allowlist**, WebKit's `isHeaderNameValid`. `user-agent`, `referer`, `cookie`, `authorization`, `content-security-policy` are on it; `x-forwarded-for` and every other custom `x-*` are not (WebKit bug 290922).
+2. **Rejection is a synchronous throw**, not a rejected promise, so one unlisted header name aborts the extension's own registration code and costs it the whole batch.
+3. **`responseHeaders` are not implemented at all** — parsed, stored, compiled, never applied; no `applyToResponse` exists (WebKit bug 263818).
+
+**Symptom.** Anything whose bypass *is* a header rewrite silently does nothing after conversion. Live: Bypass Paywalls Clean spoofs `User-Agent` to Googlebot, pins `Referer` to google.com and strips `Cookie` for 146 of its 802 session rules; on Safari every one of those sites behaves as if the extension were not installed. Its `block` rules, which are most of the ruleset, do work.
+
+**Handling.** Drop the rules, on **both** paths: `stripModifyHeaders` in `applyDnr` for static `rule_resources` on disk (they never pass through the shim), and the same filter inside the shim's `update{Session,Dynamic}Rules` wrapper. They cannot work, they occupy a rule store that has a cap, and one bad header name can take the whole batch's *working* rules down with it. The shim additionally catches a synchronous throw out of that call and falls into the rule-by-rule salvage it already uses for `regexFilter` rejections, so a rule Safari dislikes for any other reason cannot abort the caller either. Re-enabling is a two-line change (this filter and its shim counterpart) if WebKit starts applying the action.
+
+**History.** Until 1.12.x the same rules were stripped for the wrong reason: the belief that a `modifyHeaders` rule *crashed the whole browser* via a null-deref in `WebExtensionContext::loadDeclarativeNetRequestRules → getRulesWithRuleIDs`. That crash is real but **rule-content-independent** — `getRulesWithRuleIDs` hands back a null `RefPtr<JSON::Array>` when the DNR SQLite store fails to open and the caller dereferenced it unguarded. Fixed on WebKit trunk by [305661@main](https://bugs.webkit.org/show_bug.cgi?id=305585) (`ac2067c1`, 2026-01-15, `if (!rules || !rules->length())`), and that guard is **not** on `safari-7623-branch` / `safari-7624-branch`, the generation Safari 26.x ships from. So: right behavior, wrong explanation, and the explanation mattered — it is why nobody re-tested the platform for a year.
+
+**Source.** `src/manifest/dnr.ts` (`stripModifyHeaders`, `applyDnr`), `src/runtime/safari-compat-shim.js`, `test/dnr-modify-headers.test.js`.
 
 ### D2. `regexFilter`, a narrower regex subset than Chrome's
 
@@ -394,7 +414,9 @@ See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations an
 
 **Symptom.** Static: some blocking/redirect rules just don't apply, with no error. Dynamic: nothing in the batch applies and the rejection lands in the console. Live on Tampermonkey, which registers all of its `*.user.js` interception rules in one call and got back *"Rule with id 2 is invalid. `regexFilter` is not a supported regular expression"*, leaving userscript-URL detection dead outright.
 
-**Handling.** `applyDnr` counts `regexFilter` rules in static rulesets and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing. For the dynamic path the shim retries a rejected call rule by rule and keeps whatever Safari accepts; if nothing lands at all the original error still surfaces, so a wholly rejected update can't masquerade as success.
+**How narrow, measured.** Bypass Paywalls Clean registers 802 session rules in one call, of which 253 carry a `regexFilter`; the rest it has already converted to `urlFilter` itself. Safari refused **249 of those 253**, every one with *"`regexFilter` is not a supported regular expression"*, and accepted all 530 `urlFilter` rules. The refused patterns use nothing exotic — alternation (`(a|b)`, 205 rules), `\w`/`\d` classes (48), `[…]` classes (34), `{n,m}` (20); no lookahead or backreferences anywhere. Treat `regexFilter` as effectively unusable on Safari and `urlFilter` as the only reliable form.
+
+**Handling.** `applyDnr` counts `regexFilter` rules in static rulesets and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing. For the dynamic path the shim retries a rejected call rule by rule and keeps whatever Safari accepts; if nothing lands at all the original error still surfaces, so a wholly rejected update can't masquerade as success. A `--debug` build additionally tallies the refusals by reason (`[c2s] DNR refused x249: …`), which is the only way to tell "Safari took 534 of 783" apart from "the extension asked for the wrong thing".
 
 **Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, `78976ab`, `479d518`.
 
@@ -436,7 +458,7 @@ The first two versions of this fix looked correct and still lost, and the reason
 
 **Quirk.** Safari treats the `safari-web-extension://<uuid>` origin as **third-party** to the backend. An in-browser `credentials:"include"` fetch is stripped of the site's cookies (ITP) → the backend answers 401. Worse, an httpOnly **session cookie** (e.g. Grammarly's `grauth`) is invisible to `document.cookie`, so even forwarding `document.cookie` doesn't authenticate. And `api.anthropic.com`'s CORS gate keys on `sec-fetch-site`, a browser-controlled forbidden header JS can't set and Safari won't let DNR modify.
 
-**Symptom.** Backend calls return 401; a CORS-bypass ruleset can't be shipped (it would need `modifyHeaders`, which crashes Safari per D1).
+**Symptom.** Backend calls return 401; a CORS-bypass ruleset can't be shipped (it would need to set `sec-fetch-site`, and Safari's DNR never applies header rules at all per D1).
 
 **Handling.** viaduct routes blocked backend requests through an out-of-process **native-host proxy** (`SafariWebExtensionHandler`), which sets the Chrome `Origin` server-side. The shim's `gatherCookieHeader` sources the Cookie header from **`chrome.cookies.getAll({url})`**: which reads Safari's real cookie jar **including httpOnly cookies** (works from popup/bg, both of which hold the `cookies` permission), and carries it through the proxy message, falling back to `document.cookie` only when the cookies API is unavailable. Requires the `nativeMessaging` permission; the analyzer notes when it's absent.
 
@@ -489,6 +511,26 @@ Because those entries are ours and cannot run below 18.4, `raiseMinVersionForMai
 **Handling.** `guardAncestorOriginsAccess` guards the `[0]` read in staged source so the call sees `""`. The receiver walk-back class is restricted to a dotted-identifier `Location` chain (`location`, `window.location`, `self.location`, …) — it excludes `)` and `]`, so the match can't start mid-expression at the `)` of a `foo().ancestorOrigins…` and emit unbalanced parentheses in the wrapped output. That's latent (real bundles never call through to `ancestorOrigins`), but a token rewrite must never be able to produce invalid JS (`92fa2ee`).
 
 **Source.** `src/convert.ts` (`guardAncestorOriginsAccess`), `src/input/stage.ts` (`ANCESTOR_ORIGINS_RE`), `02c4007`, `92fa2ee`. Test: `test/ancestor-origins-guard.test.js`.
+
+### E3b. The `browser_specific_settings` viaduct adds has no `gecko` block
+
+**Quirk.** Not Safari's, ours — a hazard the conversion itself creates. `strict_min_version` has exactly one home, `browser_specific_settings.safari`, so viaduct **adds** that object to a Chrome manifest that had no `browser_specific_settings` at all. A cross-browser bundle then finds the container present and reads the Firefox block out of it, and the idiom in the wild guards only the container:
+
+```js
+var self_hosted = !!(manifest.update_url ||
+  (manifest.browser_specific_settings && manifest.browser_specific_settings.gecko.update_url));
+```
+
+On Chrome the `&&` short-circuits on a missing container and `.gecko` is never touched. After conversion the container exists, `gecko` does not, and the read throws.
+
+**Symptom.** Depends entirely on where it sits. At the **top level of a background script it kills every statement after it**: Bypass Paywalls Clean (`background.js:260`) registered **none** of its 802 DNR session rules, injected no content scripts, and looked like a converter that had done nothing — no console error visible unless you open the background inspector. Inside a promise it is a silent unhandled rejection that drops just that feature (the same bundle's update check, `background.js:1843`).
+
+**Handling.** Two independent changes, because the crash needed both halves:
+
+1. `update_url` is **no longer deleted** from the manifest. Safari never fetches it, but deleting it is what made the expression above fall through to the Firefox operand in the first place, and a self-hosted bundle reads the field back at runtime. (Same reasoning as `version_name`, which viaduct has always kept.)
+2. `guardGeckoSettingsAccess` optional-chains the block in staged source: `bss.gecko.x` → `bss.gecko?.x`. `undefined` is the honest answer on Safari and keeps a `bss.gecko` **presence** test false. Injecting an empty `gecko: {}` into the manifest would have been the smaller change and is the wrong one: it flips that presence test to true and sends the bundle down its Firefox path.
+
+**Source.** `src/manifest/manifest.ts` (`transformManifest`, the keep-`update_url` comment), `src/input/stage.ts` (`GECKO_SETTINGS_RE`, `guardGeckoSettingsAccess`), `src/convert.ts`. Tests: `test/manifest-update-url-kept.test.js`, `test/gecko-settings-guard.test.js`.
 
 ### E4. A content-script group is evaluated twice in one isolated world
 
@@ -578,7 +620,7 @@ Scoping the relay to extension pages was not enough, because **the background is
 
 **Symptom.** The panel is blank. The only trace is one WebKit line, `Refused to load https://… because it does not appear in the frame-ancestors directive of the Content Security Policy`, in a console most people never open. Measured across claude.ai's routes, `/cic/*` is the only path that admits any extension at all and it names Chrome ids; every other app route sends `frame-ancestors 'self'`, which is stricter still.
 
-**Handling.** None available, and worth being plain about why. Safari's `declarativeNetRequest` cannot modify response headers, and a `modifyHeaders` rule takes down its whole rule store, so `applyDnr` strips those rules (see D-section and [[Limitations and FAQ]] 5). Fetching the document and re-serving it from the extension origin defeats itself: session cookies on a site like this are `SameSite=Lax`, so the copy renders logged out. The native-host retry covers blocked API requests, not a frame navigation the browser refuses before any request leaves.
+**Handling.** None available, and worth being plain about why. Safari's `declarativeNetRequest` accepts a header rule and then never applies it, so no rule can strip the site's header (see D1 and [[Limitations and FAQ]] 5). Fetching the document and re-serving it from the extension origin defeats itself: session cookies on a site like this are `SameSite=Lax`, so the copy renders logged out. The native-host retry covers blocked API requests, not a frame navigation the browser refuses before any request leaves.
 
 What the shim does instead is stop the failure from being invisible. A refused frame stays on its inherited `about:blank`, which is same-origin with the extension page and therefore writable, so the shim writes a short explanation into the frame and logs the site, the directive it read back, and the fact that only the site can change it. A frame that really loaded cross-origin reports `contentDocument` as `null`, which is what makes it impossible for this to touch a working frame; a frame that rendered anything of its own is also left alone.
 

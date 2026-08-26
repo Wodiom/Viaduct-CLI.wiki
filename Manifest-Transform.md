@@ -27,7 +27,7 @@ So "the transform" below means *the whole rewrite*, and each row says which func
 
 | Chrome key / field | Safari action | Why | Where |
 |---|---|---|---|
-| `update_url` | **Deleted** | Safari updates via the App Store; the field is dead. | `transformManifest` |
+| `update_url` | **Kept** | Safari never fetches it, but a self-hosted bundle reads the field back at runtime, and deleting it made a container-only `browser_specific_settings` guard fall through to `.gecko.update_url` and throw ([[Safari Quirks]] E3b). | `transformManifest` |
 | `key` | **Deleted** | CRX packing identity; Safari derives identity from the bundle id. | `transformManifest` |
 | `minimum_chrome_version` | **Deleted** | Meaningless on Safari. | `transformManifest` |
 | `version_name` | **Kept** | A real runtime field (`getManifest().version_name`); some extensions render it and crash on `undefined` if it is dropped. | `(5b1bd03)` |
@@ -92,7 +92,7 @@ Compiled bundles hardcode `chrome-extension:` when classifying their own pages; 
 
 `src/manifest/dnr.ts`, called from `convert.ts`. `applyDnr(stageDir, manifest)` sanitizes `declarativeNetRequest` static rule files on disk and returns human-readable `notes` (surfaced as warnings). It iterates `manifest.declarative_net_request.rule_resources`.
 
-**Strips `modifyHeaders` action rules** `(55d8b0e)`. A static ruleset containing a `modifyHeaders` action **crashes the whole browser**: reading the rule back from its SQLite store null-derefs in WebKit's `loadDeclarativeNetRequestRules` → `getRulesWithRuleIDs` (`EXC_BAD_ACCESS`). The runtime shim already strips these from dynamic `updateSessionRules` / `updateDynamicRules` calls, but static `rule_resources` files load straight from disk and never pass through the shim, so `applyDnr` filters them out (`r?.action?.type !== "modifyHeaders"`), rewrites the file, and notes how many were dropped. `block` / `redirect` / `allow` / `upgradeScheme` rules pass through untouched.
+**Drops `modifyHeaders` action rules**, via the exported `stripModifyHeaders(rules)`. Safari accepts a header rule, stores it, lists it back, and never applies it — measured, with a `block` rule in the same call blocking as the control ([[Safari Quirks]] D1). They are dead weight in a rule store that has a cap, and a header name off WebKit's allowlist makes `update{Session,Dynamic}Rules` throw *synchronously* and take the batch's working rules with it. The file is rewritten and a note reports the count. The runtime shim drops the same rules from dynamic `updateSessionRules` / `updateDynamicRules`, but static `rule_resources` files load straight from disk and never pass through it, hence this pass. `block` / `redirect` / `allow` / `upgradeScheme` rules pass through untouched.
 
 **Warns (does not strip)** on:
 - **`regexFilter` rules**: Safari supports only a limited regex subset and *silently drops* rules it can't compile; the note advises preferring `urlFilter`.
@@ -100,7 +100,7 @@ Compiled bundles hardcode `chrome-extension:` when classifying their own pages; 
 
 **Robustness / safety.** Paths are resolved with `resolveInside` (a `path.relative`-based containment check), `res.path` comes from the untrusted manifest, and the `writeFileSync` back to it would otherwise be an arbitrary-overwrite primitive from a malicious extension. Rule files are parsed with the same lenient `parseJsonc` the manifest uses (Chrome tolerates BOM/comments/trailing commas); a missing path, escaping path, missing file, non-JSON, or non-array ruleset each yields a note and is skipped rather than crashing.
 
-**Anthropic CORS note** `(cd9b73c, 5d1d542)`. When the extension talks to `api.anthropic.com` (`needsAnthropicCorsBypass`), `applyDnr` emits a note only, no CORS-bypass ruleset is shipped. The org CORS gate keys on `sec-fetch-site`, a forbidden header Safari refuses to let DNR modify, and `modifyHeaders` would crash Safari anyway; the viable path is the native-messaging retry through `SafariWebExtensionHandler`, so the note flags whether `nativeMessaging` is declared. (The earlier "pin Origin" ruleset that commit `5d1d542` introduced was superseded by this native-host retry.)
+**Anthropic CORS note** `(cd9b73c, 5d1d542)`. When the extension talks to `api.anthropic.com` (`needsAnthropicCorsBypass`), `applyDnr` emits a note only, no CORS-bypass ruleset is shipped. The org CORS gate keys on `sec-fetch-site`, a forbidden header JS cannot set and that is off Safari's DNR header allowlist; the viable path is the native-messaging retry through `SafariWebExtensionHandler`, so the note flags whether `nativeMessaging` is declared. (The earlier "pin Origin" ruleset that commit `5d1d542` introduced was superseded by this native-host retry.)
 
 ---
 

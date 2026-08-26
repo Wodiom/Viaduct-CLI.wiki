@@ -14,7 +14,7 @@ If something here bites you, please **don't** open a conversion bug. Read the re
   - [A site's `frame-ancestors` allowlist cannot name a Safari extension](#2b-a-sites-frame-ancestors-allowlist-cannot-name-a-safari-extension)
   - [`storage.sync` doesn't sync across devices](#3-storagesync-doesnt-sync-across-devices)
   - [Native messaging has no host manifest / host binary](#4-native-messaging-has-no-host-manifest--host-binary)
-  - [`declarativeNetRequest` `modifyHeaders` is stripped](#5-declarativenetrequest-modifyheaders-is-stripped)
+  - [`declarativeNetRequest` header rules do nothing in Safari](#5-declarativenetrequest-header-rules-do-nothing-in-safari)
   - [APIs with no Safari equivalent are stubbed](#6-apis-with-no-safari-equivalent-are-stubbed)
   - [Platform-internal issues that are NOT converter bugs](#7-platform-internal-issues-that-are-not-converter-bugs)
 - [Requirements](#requirements)
@@ -56,7 +56,7 @@ frame-ancestors 'self' chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn
 
 A converted extension page is `safari-web-extension://<per-install UUID>`, which is not on that list and cannot be added to it: the UUID differs per install, and the header comes from the site's server. Nothing in the bundle influences the check.
 
-Stripping the header is not available either. Safari's `declarativeNetRequest` cannot modify response headers, and a `modifyHeaders` rule takes down its whole rule store, which is why `applyDnr` removes those rules outright (see limitation 5). The native-host retry covers blocked API requests, not a frame navigation the browser refuses before any request leaves.
+Stripping the header is not available either: Safari's `declarativeNetRequest` accepts a header rule and then never applies it (see limitation 5). The native-host retry covers blocked API requests, not a frame navigation the browser refuses before any request leaves.
 
 **Real fix.** The site adds a source the Safari origin can match, `frame-ancestors safari-web-extension:` being the practical one, since per-install UUIDs make an exact origin impossible. Until then, look for a non-embedded mode: the embed is often a newer opt-in path with the older native UI still shipping beside it. Claude for Chrome is exactly that shape, and its options page carries a *"New side panel experience"* toggle whose off position restores a side panel that works after conversion.
 
@@ -76,13 +76,13 @@ Stripping the header is not available either. Safari's `declarativeNetRequest` c
 
 **Real fix.** viaduct ships a **native-messaging broker** (the container app runs a loopback broker that can launch a Chrome native-messaging host from its on-disk manifest and pipe the stdio framing; the sandboxed app extension relays to it). But the broker only carries the frames, **you implement the actual response** in the app's `SafariWebExtensionHandler` (its `beginRequest` method). The permission stays; the host model changes. See **[[Build and Install]]** for where the handler lives in the generated Xcode project. *(Broker added in `05cc244`; usage flagging in `a9c2e80`.)*
 
-### 5. `declarativeNetRequest` `modifyHeaders` is stripped
+### 5. `declarativeNetRequest` header rules do nothing in Safari
 
-**What breaks.** DNR rules with a **`modifyHeaders`** action are removed, from both **static rulesets** and **dynamic** `updateSessionRules` / `updateDynamicRules` calls. Any use case that depends on rewriting request/response headers, a **CORS bypass**, injecting an auth header, stripping `X-Frame-Options`, is **not** converted. Other rules in the same ruleset are kept.
+**What breaks.** Every `modifyHeaders` rule, in both **static rulesets** and **dynamic** `updateSessionRules` / `updateDynamicRules` calls. Spoofing `User-Agent` or `Referer`, stripping `Cookie`, injecting an auth header, a **CORS bypass**, removing `X-Frame-Options` — none of it converts. Every other rule in the ruleset is kept and works.
 
-**Why.** A `modifyHeaders` action **crashes Safari's WebKit DNR rule store** when the rule loads. Rather than let one header rule take down the whole ruleset, viaduct strips just the `modifyHeaders` rules and keeps the rest.
+**Why.** Safari *accepts* such a rule, stores it and lists it back, and then never applies it to a request. Measured on Safari 26.6.2 against a live server, with a `block` rule in the same call blocking correctly as the control — so the rule list is compiled and live and the header action alone is inert. Response headers are not implemented at all (WebKit bug 263818), and a header name off WebKit's 93-name allowlist makes the call throw *synchronously*, which would abort the extension's own registration code. Full evidence table in [[Safari Quirks]] D1.
 
-**Real fix.** Move header rewriting to a **native-messaging proxy** (route the affected requests through the native host, which can set the headers Safari's DNR won't). See **[[Manifest Transform]]** for the DNR pipeline.
+**Real fix.** Move the header rewrite to a **native-messaging proxy** — the native host fetches server-side and can set anything. There is no in-browser substitute: JS cannot set forbidden headers, blocking `webRequest` cannot rewrite them, and DNR ignores them.
 
 **Two related DNR warnings** (rules are *dropped*, not crashed):
 
@@ -196,7 +196,7 @@ viaduct's three issue templates encode a real failure taxonomy. **Pick the one t
 | **It converted fine but misbehaves in Safari**: no conversion error, wrong runtime behavior. | **Converted but broken** (`bug`) | **Extension** name/version, **expected** vs **actual** behavior (with **Safari console errors**), exact **steps to reproduce** (convert command → load → …), and **Safari & macOS version**. |
 | **You want a capability viaduct doesn't have yet.** | **Feature request** (`enhancement`) | The **problem/motivation** (what you can't do today), a **proposed solution**, and any **alternatives / workarounds** you tried. |
 
-**Before filing anything**, check this page: if your symptom is a documented limitation (blocking `webRequest`, `chrome.identity` OAuth, `storage.sync` not syncing, `modifyHeaders` stripped, a stubbed API, or a WebKit-internal issue), it is **working as designed** and a bug report won't change the platform. The right move there is the listed remediation, or a **Feature request** if you have a concrete idea for a bridge viaduct could add.
+**Before filing anything**, check this page: if your symptom is a documented limitation (blocking `webRequest`, `chrome.identity` OAuth, `storage.sync` not syncing, DNR header rules being inert, a stubbed API, or a WebKit-internal issue), it is **working as designed** and a bug report won't change the platform. The right move there is the listed remediation, or a **Feature request** if you have a concrete idea for a bridge viaduct could add.
 
 ---
 

@@ -46,6 +46,7 @@ Every function named below is called in `convert.ts`. Each stage links to its de
    - `rewriteChromeSchemeLiterals`, rewrite hardcoded `chrome-extension:` self-page checks (Safari pages are `safari-web-extension://`). Runs **before** the shim/polyfill are written, whose templates carry `chrome-extension://` on purpose.
    - `rewriteSelfPageExtensionUrls`, turn whole-URL `chrome-extension://${id}/page.html` navigations into `runtime.getURL(...)` (otherwise they open dead tabs in Safari).
    - `guardAncestorOriginsAccess`, guard `location.ancestorOrigins[0]` reads (Safari's is an empty DOMStringList; the trailing string method throws at load → blank popup).
+   - `guardGeckoSettingsAccess`, optional-chain `browser_specific_settings.gecko.<x>` reads. viaduct adds a `browser_specific_settings.safari` block, so a container-only guard (`bss && bss.gecko.x`) stops short-circuiting and the read throws at the top level of the background script ([[Safari Quirks]] E3b).
 
    These edit the source in place because the runtime shim can't touch frozen/exotic Safari slots. See [[Input Handling]].
 

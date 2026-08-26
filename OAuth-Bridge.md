@@ -191,7 +191,7 @@ Commit `5d1d542` ("feat: DNR ruleset to pin Origin for api.anthropic.com") added
 
 **It has since been superseded.** The current DNR module is `src/manifest/dnr.ts`; the standalone `src/dnr.ts` no longer exists. `applyDnr` now ships **no** CORS/Origin-bypass ruleset, because:
 
-- a `modifyHeaders` DNR action **crashes Safari's whole DNR rule store** (null-deref in `loadDeclarativeNetRequestRules` → `getRulesWithRuleIDs`), so such rules are actively *stripped*; and
+- Safari's DNR accepts a `modifyHeaders` rule and never applies it, so no ruleset can set a header at all ([[Safari Quirks]] D1); and
 - the header the Anthropic gate keys on (`sec-fetch-site`) is a browser-controlled forbidden header that JS and DNR cannot set in Safari anyway.
 
 The real fix is now the **native-host retry**: blocked backend requests are retried through the native messaging host (`SafariWebExtensionHandler`), which sets the Chrome `Origin` server-side (requires the `nativeMessaging` permission). `applyDnr` emits only a note to that effect. So: DNR Origin-pinning was auth-adjacent (API Origin, not the OAuth redirect), it never gated the bridge, and it was replaced by the native-host proxy path.
