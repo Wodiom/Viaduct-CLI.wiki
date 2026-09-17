@@ -154,7 +154,9 @@ Two ways to read the log back:
 viaduct --logs <app-or-bundle-id>     # e.g. viaduct --logs "TWP Translate Web Pages"
 ```
 
-prints one line per entry (`ISO time [context] message`), matching `<name>` case- and punctuation-insensitively against the storage directories under `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/`. It snapshots the SQLite WAL trio to a scratch dir and queries read-only, so Safari can stay open.
+prints one line per entry (`ISO time [context] message`), matching `<name>` case- and punctuation-insensitively against the storage directories under `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/` **and** the same layout in Safari Technology Preview's container (`com.apple.SafariTechnologyPreview`). When the extension has storage in both browsers, the one written most recently wins, which is the one being exercised. It snapshots the SQLite WAL trio to a scratch dir and queries read-only, so Safari can stay open.
+
+Besides the two uncaught channels, the ring tees **`console.error` and `console.warn`** from every context: an extension's own caught failures usually end there, and a popover's or a suspended background's console is as unreachable as the rest. They land as `[console.error] …` / `[console.warn] …`; the shim's own `dbg()` uses `console.log` and is not duplicated.
 
 **From any extension console you can reach** (including the popup's, when the background console is the thing you can't get at):
 
@@ -166,6 +168,23 @@ chrome.storage.local.get("__viaduct_debug_log__", r => {
 ```
 
 A `--debug` build is a diagnostic artifact: it logs request URLs and trace state a shipped extension must not. Convert again without the flag before distributing anything.
+
+<a id="the-debug-rpc-bridge"></a>
+### Driving a converted extension without touching Safari: the --debug RPC bridge
+
+Safari refuses a top-level navigation to a `safari-web-extension://` page it did not start itself, AppleScript's `do JavaScript` reaches ordinary tabs only, and the popover console is unreliable. The one surface an outside script can always reach is a web page the extension has a content script on. So a `--debug` build also carries a small RPC bridge (`src/runtime/debug-rpc.js`, spliced into the shim at the end of the outer `try`): a page posts a request into its content script, the content script forwards it over a `runtime.connect` port named `__viaduct-rpc`, the one extension context whose identity matches `target` answers on its end of the port, and the reply is posted back into the page.
+
+```js
+window.postMessage({ __viaduct_rpc: { token, id: "r1", target: "background", op: "call", path: "tabs.query", args: [{}] } }, "*");
+window.addEventListener("message", e => { if (e.data.__viaduct_rpc_reply) console.log(e.data.__viaduct_rpc_reply); });
+// → { id: "r1", res: { ok: true, ctx: "background", result: [ …tabs… ] } }
+```
+
+The token is minted per conversion and written next to the report as `debug-rpc.token`; a request without it is ignored at both hops, so only something that can read that file drives the extension. `target` is `background`, `content` (answered by the content script itself), `page` (any non-background extension page), `any`, or a substring of an extension page's pathname such as `sidepanel.html`. Ops: `ping` (context identity, including whether the global `browser`/`chrome` is still the native namespace, the E15 check), `call {path, args}` (`browser.<path>(...args)`, awaited; an argument of the form `{ $path: "self.browser.runtime" }` passes a live object), `get {path}` (`self.` reads the global), `same {paths}` (identity across the bridge), `describe {path}` (the property descriptor along the prototype chain: how a slot can or cannot be overridden), `watch {path}` (log every dispatch of an event to the ring; remembered in `storage.local` and re-armed when the context boots, since a listener added after boot is not the same thing as one added at boot), `eval {code}` (extension pages' CSP usually refuses it), and `dom {action, selector, value, limit}` with `exists | count | text | html | attrs | list | click | value` (`value` types into a contenteditable through `execCommand`, so editors see a real edit).
+
+A port, not `sendMessage`: Safari delivers a content script's `sendMessage` to the background and every extension page, and the first context to finish answers for all of them, so a page whose own listeners return `undefined` synchronously (the emulated offscreen document) wins the race against a background that answers with a Promise. Each context gets its own port and a non-matching one stays silent. A fresh port is opened per request because `onConnect` only reaches the contexts alive at connect time. Extension pages can also hop to one another over `sendMessage` (`call runtime.sendMessage {__viaduct_rpc: …}`), where Safari excludes the sender's own page and no undefined reply can race.
+
+Everything in [[Tested Extensions]] for Claude in Chrome 1.0.91 was driven this way in a hidden Safari Technology Preview (`open -g -j`, tabs created through Apple Events, the extension enabled by editing STP's `WebExtensions/Extensions.plist` while it was closed), including the agent's own chat: type into the composer with `dom value`, click *Send*, poll the panel's text, approve its plan. The pair `viaduct --logs` + this bridge replaces the scratch-copy probe below for most questions.
 
 ### When you can't get at the background console
 

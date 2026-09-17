@@ -372,6 +372,36 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 
 **Source.** `src/runtime/safari-compat-shim.js` (the `__c2sSwBridge` block); test `test/sw-message-bridge.test.js`.
 
+### C8. `chrome.debugger` has no dialog hook, and a native dialog in a driven tab is a dead end
+
+**Quirk.** Chrome pauses a page on `alert`/`confirm`/`prompt` while a debugger is attached, reports `Page.javascriptDialogOpening`, and the agent answers with `Page.handleJavaScriptDialog`. Safari has no such hook: a native dialog in a tab the agent is driving blocks it until a human clicks, and no extension API can dismiss it.
+
+**Symptom.** The agent hangs on the first site that alerts, waiting for an event that never comes, with a sheet open in a tab nobody is looking at.
+
+**Handling.** A MAIN-world hook (`pageDialogHook`, injected on attach and again after each navigation, since a new document is a new page world) answers the dialog itself: `alert` returns, `confirm` returns `true`, `prompt` returns its default text. It reports the call through the keepalive content script's port as a DOM `CustomEvent` with a JSON detail, and the background emits `Page.javascriptDialogOpening` with the CDP shape, then `Page.javascriptDialogClosed` when the agent's `handleJavaScriptDialog` arrives (`accept: false` is honored in the event only; the synchronous call has long returned). Measured live: `alert()` returns immediately in the driven tab, the three dialog types are logged with their messages, and the hook is back after `tabs.update` to a new URL.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`pageDialogHook`, `dbgDialogs`), `src/templates/viaduct-cdp-keepalive.js`.
+
+### C9. The CDP Network domain, from Resource Timing
+
+**Quirk.** Chrome's `Network.enable` streams every request the page makes; Safari exposes nothing of the kind to an extension without `webRequest`, and Claude in Chrome's *read network requests* tool listens for `Network.requestWillBeSent` / `responseReceived` / `loadingFailed` and nothing else.
+
+**Symptom.** "No network requests found for this tab", every time.
+
+**Handling.** While `Network.enable` is on for an attached tab, an isolated-world observer (`pageNetworkHook`, `PerformanceObserver` on `navigation` and `resource` entries, buffered so requests made before the enable are reported too, re-installed after each navigation) reports URL, initiator type, `responseStatus`, sizes and timing over the keepalive port, and the background emits the three events plus `Network.loadingFinished` with those fields; the document's own load is a `Document` request, `initiatorType` maps to the CDP `type`, a status of 0 becomes `loadingFailed`. Headers, bodies and the method are not in Resource Timing, so `GET` is reported and `Network.getResponseBody` keeps rejecting. Measured live: the agent listed duckduckgo.com's document and four font requests with their 200s.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`pageNetworkHook`, `onNetworkReport`), `src/templates/viaduct-cdp-keepalive.js`.
+
+### C10. Tab groups are one registry, and `tabs.query({groupId})` filters
+
+**Quirk.** Two gaps in the tab-group emulation, both found on Claude in Chrome 1.0.91, whose tool engine runs in the side panel and keeps the agent in an isolated tab group. Safari ignores an unknown `groupId` filter in `tabs.query` and answers with every tab, and the shim only stamped `groupId` onto results without honoring the filter; and the registry lived per shim instance, so a group made in the panel was unknown to the background.
+
+**Symptom.** The panel and the user's tabs were reported as group members, a tab the agent had just created was "not in the same group as the current tab", and the agent drove the user's current tab instead.
+
+**Handling.** The registry is mirrored through `storage.local` (`__c2sTabGroups`): every mutation writes, every context reloads on `storage.onChanged`, reads wait for the first load (with a 2 s ceiling, and the prune of stale tab ids uses the native `tabs.query` captured before the stamping wrapper, since that wrapper itself waits on the load). `tabs.query` strips `groupId` before the native call and applies it to the stamped result; `TAB_GROUP_ID_NONE` selects the ungrouped tabs.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the `tabGroups` block); test `test/tabgroups-query-filter.test.js`.
+
 ---
 
 ## D. DNR & networking
@@ -407,6 +437,26 @@ Three further limits, from the same source files, in case that ever changes:
 **History.** Until 1.12.x the same rules were stripped for the wrong reason: the belief that a `modifyHeaders` rule *crashed the whole browser* via a null-deref in `WebExtensionContext::loadDeclarativeNetRequestRules → getRulesWithRuleIDs`. That crash is real but **rule-content-independent** — `getRulesWithRuleIDs` hands back a null `RefPtr<JSON::Array>` when the DNR SQLite store fails to open and the caller dereferenced it unguarded. Fixed on WebKit trunk by [305661@main](https://bugs.webkit.org/show_bug.cgi?id=305585) (`ac2067c1`, 2026-01-15, `if (!rules || !rules->length())`), and that guard is **not** on `safari-7623-branch` / `safari-7624-branch`, the generation Safari 26.x ships from. So: right behavior, wrong explanation, and the explanation mattered — it is why nobody re-tested the platform for a year.
 
 **Source.** `src/manifest/dnr.ts` (`stripModifyHeaders`, `applyDnr`), `src/runtime/safari-compat-shim.js`, `test/dnr-modify-headers.test.js`.
+
+### D1a. The extension's own requests still get its header rules
+
+**Quirk.** A consequence of D1 worth its own entry, because it is the common case rather than the paywall case: an extension registers a `modifyHeaders` rule to stamp headers on **its own** API calls. Claude in Chrome sets `User-Agent`, `anthropic-client-platform` and `anthropic-client-version` on every `api.anthropic.com` request that way, at boot, from its background. With the rule stripped, the backend sees an anonymous browser client.
+
+**Symptom.** Nothing visible; the requests go out without the headers the server expects from the extension.
+
+**Handling.** The stripped rules are kept in a shim-side registry (mirrored into `storage.local` under `__c2sDnrHeaderRules`, because the background registers the rules and a panel makes the calls) and applied by the shim's `fetch`/XHR patches to the extension's own matching requests: `urlFilter` (Chrome's `||`, `|`, `*`, `^` syntax) or `regexFilter`, `resourceTypes` containing `xmlhttprequest`, `requestMethods`; a rule keyed on `initiatorDomains`/`domains`/`tabIds` can never mean an extension page and is skipped. Settable headers go on the request in the browser; forbidden ones (`User-Agent`, `Origin`, `Referer`, `sec-*`, …) ride along to the native-host proxy retry (D5), which sets anything. Page subresources and WebSockets are out of reach and stay unmodified. Measured live: Claude's `api.anthropic.com` calls carry `applied=2 forwarded=user-agent` and still answer 200, so the added custom headers pass CORS.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`dnrHeaderRules`, `dnrUrlFilterToRegExp`, `dnrApplyHeaderOps`); test `test/dnr-own-request-headers.test.js`.
+
+### D7. `tabIds` in a session rule is ignored
+
+**Quirk.** Safari accepts a session rule carrying `tabIds` / `excludedTabIds` and applies it to every tab. Measured on Safari Technology Preview 26: a `block` rule for `||example.com` with `tabIds: [999999]` (a tab that does not exist) blocks a navigation in any tab; block rules on `127.0.0.1` do nothing at all, so local hosts are exempt from DNR as well.
+
+**Symptom.** A tab-scoped rule turns browser-wide. Claude in Chrome only combines `tabIds` with `modifyHeaders` (a `Bearer` header on its voice WebSockets, `tabIds: [TAB_ID_NONE]`), which D1 strips anyway, so nothing of its ships browser-wide; an extension that scopes a `block` rule per tab would.
+
+**Handling.** None yet; recorded so the next tab-scoped rule is recognized. A rule that must not apply beyond one tab should not be registered on Safari.
+
+**Source.** measured only.
 
 ### D2. `regexFilter`, a narrower regex subset than Chrome's
 
@@ -720,6 +770,16 @@ This is the mechanism behind the `8acef29` bisect ("Safari resolves delivery thr
 
 **Source.** `src/runtime/safari-compat-shim.js` (the webRequest sanitizer), `895e7a3`, `8acef29`; test `test/webrequest-global-identity.test.js`.
 
+### E15a. The native-messaging bridge was the rule's biggest violator, and `runtime`'s slots cannot be patched at all
+
+**Quirk.** Two facts, measured on Safari Technology Preview 26 with the `--debug` RPC bridge's `describe` and `same` ops. `runtime.sendNativeMessage`, `runtime.connectNative` and `browser.runtime` itself are **custom-value slots**: they report as own, non-writable, configurable data properties, and assignment, `Object.defineProperty` and `delete` all *report success* while the native value reads back unchanged. And the shim's native-messaging bridge had answered that by wrapping `runtime` and the root in a `Proxy` and republishing `chrome`/`browser` with it, in **every** converted background (the only gate was the pathname; `sendNativeMessage` exists on every Safari extension page).
+
+**Symptom.** Every converted background was skipped at dispatch: a content script's `sendMessage` resolved `undefined` and its `connect` port went nowhere, while the emulated offscreen iframe **inside the same background page** (never proxied, its own frame in `enumerateFramesAndNamespaceObjects`) received every one of them. Read from the shim's own log it looked like the iframe stealing the events; it was the main frame being invisible. Found on Claude in Chrome 1.0.91: the RPC bridge's ping reached `offscreen.html` for `target: "page"` and timed out for `target: "background"`, and `ping` reported `apiIsBrowser: false` in the background, the shim's captured root no longer being what the global held. It is likely the mechanism behind several earlier "the background never receives X" observations (C5, C6, the keepalive script's own comment), which were all measured through a proxied background.
+
+**Handling.** No Proxy, no republish, no in-place patch (impossible). The bridge is published under two **new** members the extensible native object accepts, `runtime.__viaductSendNativeMessage` and `runtime.__viaductConnectNative`, in every extension context, and `rewriteNativeMessagingCalls` (`stage.ts`) points the bundle's `.connectNative(` / `.sendNativeMessage(` call sites at them at conversion time. A destructured or bracket-accessed call is left alone and reaches Safari's native slot. Verified live: `runtime.__viaductSendNativeMessage("com.anthropic.claude_code_browser_extension", {type:"ping"})` answers `{type:"pong"}` from the real Claude Code host through the broker, and the background answers content scripts again.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the native-messaging bridge), `src/input/stage.ts` (`rewriteNativeMessagingCalls`), `src/runtime/debug-rpc.js`; test `test/native-messaging-global-identity.test.js`.
+
 ---
 
 ## F. UI & rendering
@@ -735,6 +795,16 @@ See [[Runtime Shim]] for the injected sizing/theme/download logic.
 **Handling.** `forceBlobDownload` reproduces one-click download: with no usable filename extension it opens the original URL synchronously; with a known extension it **refetches and re-types the blob** to the MIME that matches the intended filename's extension (via `c2sMimeForName`) so WebKit appends the right suffix, then opens that. The `chrome.downloads` wrapper defers the popover's close ~350 ms so the async open lands in time. On any fetch error it falls back to the plain open so a download still happens. Never both paths (a double open = double download).
 
 **Source.** `src/runtime/safari-compat-shim.js` (`forceBlobDownload`, `c2sMimeForName`, the `chrome.downloads` wrapper), `7acf2ca`, `bfa7903`, `6c2396d`.
+
+### F1a. A renderable blob is displayed, not saved; the native handler writes the file instead
+
+**Quirk.** F1's navigation trick only saves what WebKit cannot render. A `text/plain` file, a GIF, a JSON export re-typed to its proper MIME opens in a tab instead of landing in ~/Downloads, and even a saved file cannot carry the caller's filename. Claude in Chrome's *Share as GIF* and *Download file* tools produce exactly those.
+
+**Symptom.** `downloads.download({url, filename})` resolves an id and the item reports `complete`, and the user gets a new tab showing the content, or nothing.
+
+**Handling.** The appex is granted the sandbox's Downloads entitlement (`grantDownloadsFolder` sets `ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readwrite` on the `.Extension` build configs, which Xcode turns into `com.apple.security.files.downloads.read-write`; the sandbox stays on so Safari still registers the extension), the native handler gains a `__c2sDownload` op that writes bytes into `~/Downloads` under the requested relative name (subfolders created, `uniquify` unless `conflictAction: "overwrite"`, path components sanitized), and `downloads.download` reads the bytes first: a `data:` URL is decoded in JS (the extension's own CSP rarely lists `data:` in `connect-src`), a `blob:` or fetchable URL through `fetch()` (the manifest transform adds `blob:` to `connect-src` next to `'self'`, since Safari does not imply it the way Chrome does). The item then reports the real path and size. Only when the bytes cannot be read (a cross-origin URL without CORS) or the handler is absent does the F1 navigation path run. The handler is written whenever the manifest declares `downloads`, not only for proxy hosts or native messaging. Measured live: a `.txt`, a GIF from the emulated offscreen document by blob URL, and a second copy uniquified to `-1`, all in `~/Downloads`, no tab opened.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`hostDownload`, `readDataUrl`), `src/build/packager.ts` (`handleDownload`, `grantDownloadsFolder`), `src/manifest/manifest.ts` (`addSelfToConnectSrc`).
 
 ### F2. Dark-mode / color-scheme page injection
 
