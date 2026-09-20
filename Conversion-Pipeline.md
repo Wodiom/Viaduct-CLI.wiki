@@ -108,6 +108,9 @@ Runs `safari-web-extension-packager` on the staged dir, producing the `.xcodepro
 24b. **Patch bundle ids + build version**: `patchProjectBundleIds`, `setBuildVersion` (`build/packager.ts`).
 Rewrites the app/appex bundle identifiers to the resolved id and stamps a unique version per build so Safari doesn't serve stale cached shim/background JS.
 
+24c. **Appearance-aware app icon**: `sourceIconFor`, `glyphStats`, `writeAppearanceAwareIcon` (`build/appicon.ts`).
+Xcode 26+ only. Writes an Icon Composer `AppIcon.icon` (light plate, dark plate under the `dark` appearance, the extension's own glyph as its layer) beside the packager's asset catalog and registers it in the pbxproj, so the Dock icon follows Light/Dark Mode instead of the packager's always-white plate. A dark grayscale silhouette is repainted white in Dark Mode. See [[Build and Install]].
+
 25b. **Native handler / native-messaging broker**: `writeNativeHandler`, and for `nativeMessaging` also `writeAppBroker` + `unsandboxAppTarget` (`build/packager.ts`).
 Only when there are proxy hosts (stage 9) or the `nativeMessaging` permission: writes the Swift out-of-process handler (sets the Chrome origin on backend requests the shim can't) and, for native messaging, a loopback broker in the (unsandboxed) container app with a deterministic port/token derived from the bundle id.
 
@@ -165,7 +168,9 @@ With **`--install`**, moves the product into `~/Applications` and (for native me
             ▼ --temp-load                                 ▼ default (full build)
   writeTempLoadInstructions              runPackager ─▶ patchProjectBundleIds + setBuildVersion
   (stage only, NO Xcode)                 (→ .xcodeproj)          │
-       return success                    writeNativeHandler / writeAppBroker (nativeMessaging)
+       return success                    writeAppearanceAwareIcon (Xcode 26+: AppIcon.icon, light/dark plate)
+                                                                 │
+                                         writeNativeHandler / writeAppBroker (nativeMessaging)
                                                                  │  (--no-build → return here)
                                                                  ▼
                                          buildXcodeProject (xcodebuild, ±--team)

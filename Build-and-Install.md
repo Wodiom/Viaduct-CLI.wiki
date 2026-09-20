@@ -103,6 +103,21 @@ The build returns `{ builtApp, derivedDir, adHocFallback? }` with the app still 
 
 `setBuildVersion()` stamps a unique `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` on every target first, because the packager hardcodes `1.0 (1)` and Safari keys its cached copy of the resources on the short version, serving **stale JS** across reinstalls until the version is bumped.
 
+### App icon follows the system appearance
+
+**Quirk.** `safari-web-extension-packager` composites the extension's icon onto an opaque **white** plate (gradient + shadow baked into every `AppIcon.appiconset` PNG). macOS 26 then wraps that PNG in its glass squircle, so the Dock/Finder icon of a converted extension stays white in Dark Mode while every other app icon goes dark.
+
+**Handling.** `src/build/appicon.ts`, called from `convert.ts` right after `setBuildVersion`, writes an Icon Composer bundle `AppIcon.icon` next to every `Assets.xcassets` the pbxproj references and registers it (a `PBXFileReference` with `lastKnownFileType = folder.iconcomposer.icon`, a child of the same `PBXGroup`, and a `PBXBuildFile` in the same Resources phase). Xcode 26+ prefers the `.icon` over an `appiconset` of the same name, compiles both appearances into `Assets.car` (`NSAppearanceNameAqua` / `NSAppearanceNameDarkAqua` icon groups, plus the tintable mono variant), and renders the flat `AppIcon.icns` fallback for macOS < 26 from the same bundle. The packager's appiconset is left untouched.
+
+The bundle has one layer, the extension's own glyph, chosen by `sourceIconFor`: the largest `icons` entry, else the largest `action.default_icon`, PNG or SVG only, and only if the file is actually staged (anything else leaves the packager's icon in place). The plate is a white automatic gradient with a `dark` fill specialization of `0.14/0.14/0.15`; Liquid Glass translucency is off so brand colors don't get washed toward the plate. Two details that were found empirically with `actool`:
+
+- **Layers render at native pixel size on a 1024pt canvas**, not fit-to-canvas. `imageSize` reads the PNG `IHDR` (or the SVG `viewBox` / `width`+`height`) and `iconComposerJson` sets `position.scale = 0.72 × 1024 / longest side`, so a 128px Chrome icon gets `5.76` and an 800px one `0.9216`. Without this a 128px glyph is a dot in the middle of the plate. `0.72` matches the footprint the packager gave the glyph on its own plate.
+- **Dark grayscale silhouettes vanish on the dark plate.** `glyphStats` converts the PNG to a 32-bit BMP with `sips` and averages the ≥50%-alpha pixels; when coverage is below 85% (it is a glyph, not an opaque square), mean luminance is below 0.3 and mean chroma below 0.12, `invertsInDark` adds a layer `fill-specializations` entry that paints the glyph solid white under the `dark` appearance, the way Apple's own mono logos flip. Opaque squares are never repainted (filling one white would erase whatever is drawn on it) and colored glyphs keep their colors.
+
+Gated on `xcodeMajorVersion() >= 26` (`xcodebuild -version`); older Xcode can't compile `.icon` and keeps the packager's white icon. The `.icon` schema (`fill-specializations`, `position.scale`, `translation-in-points`, `supported-platforms`) was taken from Apple's Landmarks sample's `Landmarks App Icon.icon/icon.json`; Apple publishes no schema. Regression test: `test/appearance-aware-appicon.test.js`.
+
+Verifying a change here is fiddly: IconServices returns the generic document icon for any app under `/tmp`, so copy the built app somewhere under `$HOME` before asking `NSWorkspace.icon(forFile:)` for it, and check the light variant off the `AppIcon.icns` fallback (`iconutil -c iconset`) because a process can't request an appearance the system isn't in.
+
 ---
 
 ## Install

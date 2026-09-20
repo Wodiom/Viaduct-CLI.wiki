@@ -48,6 +48,7 @@ src/
 │   └── safari-compat-shim.js      the shim itself — a real .js file (~5.9k lines)
 ├── build/            Xcode project, build, install, verify
 │   ├── packager.ts     run the Apple packager, patch bundle ids/version, native handler, xcodebuild
+│   ├── appicon.ts      Icon Composer AppIcon.icon (light/dark plate) beside the packager's asset catalog
 │   ├── installer.ts    move app → ~/Applications, register with Safari, uninstall, broker agent
 │   ├── tempload.ts     write Safari-18 "Add Temporary Extension…" instructions
 │   └── verify.ts       check pluginkit registered/enabled the installed extension
@@ -107,6 +108,7 @@ src/
 | File | Responsibility |
 | --- | --- |
 | `packager.ts` | Wraps Apple's toolchain: `runPackager` (invokes `safari-web-extension-packager`), `patchProjectBundleIds`, `setBuildVersion`, `writeNativeHandler` / `writeAppBroker` / `unsandboxAppTarget` (the native-messaging + CORS-proxy path), `buildXcodeProject`, `verifyBuiltBundleId`, plus toolchain probes (`pluginkitStatus`, `detectXcodeTeam`, `deriveAppName`, `defaultBundleId`). |
+| `appicon.ts` | `writeAppearanceAwareIcon(...)` writes an Icon Composer `AppIcon.icon` (white plate, dark plate in Dark Mode, the extension's glyph as its layer) next to every asset catalog and wires it into the pbxproj; `sourceIconFor` picks the glyph, `imageSize` sizes it, `glyphStats` / `invertsInDark` decide whether a dark silhouette is repainted white; `xcodeMajorVersion` gates it on Xcode 26+. |
 | `installer.ts` | `installToSafari(...)` moves the built app into `~/Applications` and registers it with LaunchServices/Safari; `uninstallFromSafari`, `listSafariExtensions` / `parsePluginkitList`, and the native-messaging broker LaunchAgent (`installBrokerAgent`). |
 | `tempload.ts` | `writeTempLoadInstructions(...)`, the tiny helper for `--temp-load` (stage-only, no Xcode). |
 | `verify.ts` | `verifyInSafari(bundleId)`, reads `pluginkit` to confirm Safari registered and enabled the freshly installed extension (backs `--verify`). |
@@ -148,6 +150,7 @@ writeReportFile                     analyze/report.ts  → <output>/…report
 ── if --temp-load: writeTempLoadInstructions and STOP ──
 runPackager                         build/packager.ts  → safari-web-extension-packager → .xcodeproj
 patchProjectBundleIds + setBuildVersion   build/packager → unique bundle ids + per-build version
+writeAppearanceAwareIcon            build/appicon.ts   → (Xcode 26+) AppIcon.icon that follows Light/Dark Mode
 writeNativeHandler / writeAppBroker build/packager.ts  → (if proxy hosts or nativeMessaging)
 ── if --no-build: STOP with the project ──
 buildXcodeProject → verifyBuiltBundleId   build/packager → xcodebuild, then confirm compiled ids
