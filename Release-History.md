@@ -1,12 +1,41 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.12.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.15.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.15.0, 2026-09-23
+
+**Theme: Claude in Chrome 1.0.94 in Safari, on two transports the site cannot gate.**
+
+- Open a side panel the way its extension opens it as a window, derived from the bundle (`5fb3d8a`, tightened in `0442c9b`). Chrome docks a side panel and opens it bare; Safari shows it as a popover, a standalone window, and an extension with a standalone form of the page says how it wants it opened, `windows.create({url:"sidepanel.html?mode=window&sessionId=…"})`. `derivePanelWindowQuery` keeps the literal nearest the call, its head up to the first interpolation, complete `key=value` pairs only; the page is matched the way the shim's panel-doc block matches it; disagreement yields nothing; only a bare URL gets the query at boot. `--panel-query` (`fe02ea4`) is the override. 1.0.94 dropped its classic-panel toggle and embeds `claude.ai/cic/new`, which Safari cannot show for four measured reasons ([[Safari Quirks]] E11); the derived `mode=window` opens the classic panel instead. See [[Runtime Shim]], [[CLI Reference]].
+- Re-establish a refused WebSocket to a declared backend through the native tunnel (`0038ee6`). Safari's `Origin: safari-web-extension://…` on the upgrade gets a 403 from a server keyed on the Chrome origin; a `wss://` socket to a manifest-derived backend host that closes before ever opening is now re-established through the native host behind the same object. Claude's browser bridge, `wss://bridge.claudeusercontent.com`, connects, reaches `paired`, and Cowork in the desktop app drives Safari through the converted extension ([[Safari Quirks]] E16).
+- The `--debug` RPC bridge gains a `fetch` op (`8de16dd`) and the ring traces WebSocket lifecycles and tunneled frame types; DNR `responseHeaders` rules re-measured on Safari 27.0, still never applied (D1).
+
+Verified on Safari 27.0 / macOS 27.0 with a real account from inside the converted extension: flagless conversion, popover at `sidepanel.html?mode=window&tabId=…`, prompt and tool turns answered, bridge `paired`, a Cowork task from the desktop app opening example.com in Safari and reading its title. See [[Tested Extensions]].
+
+## v1.14.0, 2026-09-20
+
+**Theme: the host app's icon stops being the one white tile on a dark desktop.**
+
+- Give the host app an Icon Composer `AppIcon.icon` (`c2c273a`). Apple's packager bakes the extension glyph onto an opaque white plate in `AppIcon.appiconset`, so every converted app stayed white under the Dark icon style. On Xcode 26+ viaduct writes an `.icon` bundle beside each asset catalog, with the extension's own icon as its layer, and registers it in the pbxproj; Xcode prefers it over the appiconset and renders the legacy `.icns` fallback from it. Layers render at native pixel size on the 1024pt canvas, so the scale is derived from the PNG `IHDR` / SVG `viewBox`. A near-black grayscale silhouette is repainted white under the dark appearance so it does not vanish. See [[Build and Install]].
+- Match the macOS 27 icon style (`9af3ddc`): the glyph runs to 80% of the plate and Liquid Glass translucency is on at 0.3, the values Apple's own current icons use.
+- Author only the light fill (`6adfcac`). An explicit `dark` fill specialization is honored by macOS 27 and renders lighter than the plate the system generates for every other Dark-style icon (`57,56,60` against the system's `39,37,39`); with a single light fill the derived Dark plate is pixel-identical to Apple's icons and Clear/Tinted come from the same layer.
+
+Verified on macOS 27 with Xcode 27: Claude in Chrome, Dark Reader, and a synthetic black-glyph extension converted and installed; the live Dock icon sampled against Apple's Calculator under the Dark icon style matches to the pixel, and the black glyph repaints white. macOS 26 gets the same `Aqua`/`DarkAqua`/tintable groups compiled into `Assets.car`; pre-26 gets the flat `.icns`.
+
+## v1.13.0, 2026-08-26
+
+**Theme: a converted extension that died on its second statement, and a DNR limitation documented wrong for a year.**
+
+- Keep `update_url`, and guard the `gecko` block Safari never gets (`e1a4ddf`). viaduct adds `browser_specific_settings.safari` to manifests that had no `browser_specific_settings`, so the cross-browser idiom `manifest.update_url || (manifest.browser_specific_settings && manifest.browser_specific_settings.gecko.update_url)` found the container, lost its short-circuit, and threw on `.gecko.update_url` before the extension did anything.
+- Drop DNR header rules for the real reason: Safari ignores them (`b328be4`). The repo claimed a `modifyHeaders` rule crashed Safari; the crash is a null dereference when the DNR store fails to open and is unrelated to rule content. Measured on Safari 26.6.2, `updateSessionRules`/`updateDynamicRules` accept header rules and nothing reaches the server. `regexFilter` is refused nearly wholesale (249 of Bypass Paywalls Clean's 253) while every `urlFilter` rule lands.
+- Log uncaught host-script errors into the `--debug` ring buffer (`2d8d43f`), with file and line, and report per-update DNR acceptance and the reasons Safari gave for refused rules.
+- Give a trapped popover a body scroller, Safari won't scroll its main frame (`2f3f455`). Resolve a root-absolute `importScripts` target from the extension root (`559a601`).
 
 ## v1.12.0, 2026-08-23
 
