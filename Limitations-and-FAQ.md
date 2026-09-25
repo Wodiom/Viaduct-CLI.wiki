@@ -184,6 +184,10 @@ Xcode caches the team id only after it has provisioned something, and it does no
 
 Until a team is found the run still completes — it warns, falls back to ad-hoc, and exits `0`. Only a team that reached `xcodebuild` and came out ad-hoc anyway is a failure.
 
+### Every reinstall signs me out of the extension.
+
+Something on your Mac is removing the old app from macOS's app registry while viaduct replaces it. Safari then treats the reinstall as an uninstall followed by a fresh install and deletes the extension's saved data, sign-in included. Seen live with **Replacicon** (the icon-customizing app): when an app bundle is replaced, Replacicon fails to resolve its saved link to the old copy and unregisters the app. The system log shows the sequence: `log show --last 10m --predicate 'process CONTAINS "Replacicon" OR (process == "lsd" AND eventMessage CONTAINS "will unregister")'`, then `nehelper … Received an apps uninstalled notification with bundle IDs (com.viaduct.<Name>)`. Quit the tool while you install. After such a wipe the extension runs its first-install behavior once, as Chrome would on a fresh install; if a later reload strands the page bridge in the sign-in tab it opened, viaduct reloads that tab ([[Safari Quirks]] E17).
+
 ---
 
 ## Issue taxonomy, which template to file

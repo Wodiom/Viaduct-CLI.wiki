@@ -168,6 +168,30 @@ precondition for believing any negative live result. Grant it from the toolbar i
 
 ---
 
+### A10a. The correction lived on a wrapper WebKit was free to collect
+
+**Quirk.** WebKit hands out an extension event's JS wrapper from a weak cache. The A10 correction is a set of own-property overrides on the `runtime.onInstalled` wrapper, and the array meant to pin that wrapper was a local reachable only from closures the wrapper itself held. Once the boot-time version read settled, the whole cycle was garbage. A large bundle's module chunks take long enough to parse that a collection runs before the bundle registers its listener, and the bundle's `chrome.runtime.onInstalled` read then gets a fresh wrapper with the native `addListener`.
+
+**Symptom.** The raw `install` reaches the bundle with the version recorded, so A10 comes back intermittently. Claude in Chrome 1.0.94 opened two sign-in tabs per host-app relaunch in Safari Technology Preview 27 (2026-09-25), the relaunch done by killing the host app and reopening it. The shim's own trace showed the patched `addListener` in place right before the bundle loaded and never called afterwards. Test builds that wrote traces to storage kept the cycle alive and hid it.
+
+**Handling.** The pins are rooted on the background page's global object (`__c2sInstallPins`), which lives as long as the listeners do. The same relaunch loop then produced no sign-in tab across eight reloads.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the `__c2sInstalledVersion` block); test `test/oninstalled-wrapper-gc.test.js`, which models the weak cache with a `WeakRef` and a forced GC.
+
+---
+
+### A10b. A fresh install's first load is killed before its first-run action runs
+
+**Quirk.** Installing reloads the extension several times in a row: registering the app, launching the host app, and often a second launch (Viaduct.app opens the host app again after its animation). Measured in Safari 27 after clearing the extension's data (2026-09-25): three loads, 1.4 s and then 8 s apart. The first load gets the one real `install`.
+
+**Symptom.** With the A10 record written at boot, the first load recorded the version and handed `install` to the bundle, whose handler awaits network calls before opening its sign-in tab. The load was replaced before it got there, and the next load found the version recorded and turned its `install` into an update. A fresh install opened no sign-in tab at all.
+
+**Handling.** With no version recorded, the shim holds `install` until the page has lived 5 s and writes the record only then, whether or not an `install` came. A load replaced sooner delivers nothing and records nothing, so the next load, which Safari also tells `install`, runs it. Measured in the same setup: one sign-in tab, opened by the second load. A later load can still strand that tab's page bridge; E17 covers it.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`SETTLE_MS` in the `__c2sInstalledVersion` block); test `test/oninstalled-reload-reason.test.js`.
+
+---
+
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.
@@ -814,6 +838,18 @@ This is the mechanism behind the `8acef29` bisect ("Safari resolves delivery thr
 **Handling.** The shim's WebSocket wrapper hands the app a failover facade for `wss://` sockets to a manifest-derived backend host (the fetch retry's list): platform socket first, and one that closes before ever opening is re-established through the native-host tunnel behind the same object, which sends the extension's own Chrome origin when the build derived one and no `Origin` otherwise. The app sees a single `open`; `send`, `close`, `binaryType` and the event handlers keep working; a socket the platform can open, or a host the extension never declared, is untouched. Verified live on 1.0.94: `ws tunnel open wss://bridge.claudeusercontent.com/chrome/…`, then the background's 20 s keepalive `pong`s, which its code only starts after the server has answered `connect` with `paired` or `waiting`.
 
 **Source.** `src/runtime/safari-compat-shim.js` (the WebSocket-over-native block, `FailoverWS`); test `test/websocket-origin-failover.test.js`.
+
+---
+
+### E17. A reload strands the content scripts already running in open tabs
+
+**Quirk.** Safari reloads a converted extension where Chrome never would: the host app launching, the app being replaced on reinstall. Content scripts already running in open tabs stay bound to the context that died. Their `browser` belongs to it, every call goes nowhere, and Safari does not inject them again into those pages. Injecting the file again with `scripting.executeScript` does not help: it runs in the same content world and picks up the same dead `browser` (measured: the re-injected relay ran, announced itself on the page and never reached the background or storage).
+
+**Symptom.** An install fires several reloads in a row. A fresh install's sign-in tab, opened by the first load, was still open when the next one replaced it, so claude.ai's Authorize click went through a relay into the dead context and the page showed *Authorization failed*. A tab opened from the popup afterwards signed in normally. Measured in Safari Technology Preview 27: a claude.ai tab answered the bridge probe before a reinstall, timed out after it, and answered again once reloaded.
+
+**Handling.** The identity polyfill remembers the URLs of the tabs the background opens on a page-bridge origin (`__c2sBridgeTabs`, kept for 60 s). It keeps URLs, not tab ids, because an id from the context that died means nothing to the next one: `tabs.get` on it fails after the reload. The URL is recorded before `tabs.create` resolves, so a context killed right after still leaves it behind. While alive, the opening context polls the tab once a second and records each URL it redirects to on the same origins. On each load the polyfill finds the open tabs at those URLs and pings each one's relay with `tabs.sendMessage`. A tab whose relay does not answer is reloaded, so the new document gets content scripts bound to the running context. Each URL is reloaded at most twice: if site access is still on Ask, no content script runs and none will ever answer, and without the cap every background wake within the minute would reload the tab. The user's own tabs on those origins are never touched. Verified in Safari 27 after clearing the extension's data: the install opened one sign-in tab, a later load reloaded it once, and Authorize completed and landed on `claude.ai/chrome/installed` with the extension signed in. See [[OAuth Bridge]].
+
+**Source.** `src/templates/identity-polyfill.js` (the `__c2sBridgeTabs` block), `src/templates/page-bridge-cs.js` (the `__bridgeRelayPing` listener); test `test/oauth-relay-reload.test.js`.
 
 ---
 
