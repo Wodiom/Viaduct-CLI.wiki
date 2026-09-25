@@ -1,12 +1,22 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.15.2**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.15.3**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.15.3, 2026-09-25
+
+**Theme: a fresh install opens exactly one sign-in tab, and that tab works.**
+
+- Root the `onInstalled` correction on the page global (`1498864`). WebKit caches event wrappers weakly and the 1.15.1 correction lived on one, pinned only by closures the wrapper itself held. A GC during the bundle's module parse handed the bundle a fresh, unpatched wrapper, so the raw `install` got through with the version recorded and Claude in Chrome opened a sign-in tab on every host-app relaunch. See [[Safari Quirks]] A10a.
+- Hold a first install until the load survives (`ab6718b`). Installing reloads the extension several times; the first load recorded the version and was replaced before its first-run action ran, so a fresh install opened no sign-in tab. With nothing recorded, `install` now waits 5 s and the record is written only then. See [[Safari Quirks]] A10b.
+- Reload a sign-in tab whose page bridge a reload stranded (`e278923`). Content scripts in an open tab stay bound to the dead context, so the tab opened by an earlier load answered Authorize with *Authorization failed*. The identity polyfill remembers the URLs of the bridge-origin tabs it opens and reloads any whose relay stops answering, at most twice per URL. See [[Safari Quirks]] E17 and [[OAuth Bridge]].
+
+Investigation: the user-visible "two sign-in tabs" had two sources. One is the wrapper collection above, reproduced in Safari Technology Preview by killing and reopening the host app (two tabs per relaunch before, none across eight reloads after). The other, on one machine, was Replacicon unregistering the app from LaunchServices during a reinstall, which makes Safari delete the extension's data ([[Limitations and FAQ]]). Verified in Safari 27 after uninstalling Claude in Chrome and deleting its data: three loads, one sign-in tab, reloaded once by the rescue, Authorize completed and the extension signed in.
 
 ## v1.15.2, 2026-09-25
 
