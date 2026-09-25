@@ -8,6 +8,14 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
+## v1.15.1, 2026-09-25
+
+**Theme: first-install actions run once, not on every reload.**
+
+- Report a reload's `runtime.onInstalled` as `update` (`7554a45`). Safari fires `reason: "install"` whenever it reloads an unchanged extension mid-session: reinstalling the host app, opening it again, re-enabling. Claude in Chrome 1.0.94 opens its sign-in tab on install, so a conversion opened two. The background records the installed version in `storage.local` before the bundle runs and hands a repeat `install` to listeners as `{reason:"update", previousVersion}`. See [[Safari Quirks]] A10.
+
+Verified in Safari Technology Preview 27 through the `--debug` RPC bridge: re-opening the host app with no recorded version arrived as `install` and opened one authorize tab, and the next reload arrived as `update` and opened none.
+
 ## v1.15.0, 2026-09-23
 
 **Theme: Claude in Chrome 1.0.94 in Safari, on two transports the site cannot gate.**
