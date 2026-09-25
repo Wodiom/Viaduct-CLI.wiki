@@ -156,6 +156,18 @@ precondition for believing any negative live result. Grant it from the toolbar i
 
 ---
 
+### A10. `runtime.onInstalled` says `install` on every mid-session reload
+
+**Quirk.** Safari fires `runtime.onInstalled` with `reason: "install"` whenever it loads an extension that is already installed, unless the browser is just launching or the version or bundle hash changed. WebKit's `determineInstallReasonDuringLoad` queues `ExtensionInstall` for any load where the controller is not freshly created (browser launch fires `onStartup` instead) and neither `LastSeenVersion` nor `LastSeenBundleHash` in the extension's `State.plist` moved. Replacing the host app, opening the host app again, and turning the extension off and on all reload it that way. Chrome fires `install` once per install; reloading an unpacked extension there reports `update`.
+
+**Symptom.** Whatever a bundle does once on install, it does again on every reload. Live: Claude in Chrome 1.0.94 runs `reason === INSTALL && signIn()`, so a conversion opened two `claude.ai/oauth/authorize` tabs, one per reload, each with its own `state`. Measured in Safari Technology Preview 27 (2026-09-25): with the extension enabled, `open -g -j` on the installed host app alone reloaded the background and added a second authorize tab, and the next launch added a third.
+
+**Handling.** The shim's background records the installed version in `storage.local` under `__c2sInstalledVersion`, read at boot before the bundle evaluates and written back when it differs. An `install` that arrives while a version is recorded reaches the bundle's listeners as `{reason: "update", previousVersion: <recorded>}`, which is what Chrome reports for a reload, so install-time setup (context menus, alarms) still runs and first-run actions do not. The first genuine install has no record yet and passes through untouched, as does every `update` Safari reports itself. Only the background decides: every extension page is closed by the reload, and a second reader would race the first one's write. Verified live with the `--debug` RPC bridge watching `runtime.onInstalled`: with no record the same reload arrived as `{"reason":"install"}` and opened exactly one authorize tab; the next one arrived as `{"reason":"update","previousVersion":"1.0.94"}` and opened none. An extension that calls `storage.local.clear()` drops the record until its background next boots, which writes it back.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the `__c2sInstalledVersion` block after the runtime event backfill), commit `7554a45`; test `test/oninstalled-reload-reason.test.js`.
+
+---
+
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.
