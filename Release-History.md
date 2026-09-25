@@ -1,12 +1,20 @@
 # Release History
 
-`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.15.0**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
+`viaduct` is versioned with npm semver and shipped from git tags. Every published GitHub Release triggers a GitHub Action that publishes the package to npm as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct) over **Trusted Publishing (OIDC)**: no long-lived `NPM_TOKEN`. The current released version is **1.15.2**. The project spans roughly 185 commits from 2026-05-29 (scaffold) to 2026-07-22 (working branch), and this page maps each tag to what actually shipped in it, grounded in the commit record.
 
 Every bullet cites the `(shorthash)` it came from. Newest release is on top.
 
 Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · [[Build and Install]] · [[OAuth Bridge]] · [[Safari Quirks]]
 
 ---
+
+## v1.15.2, 2026-09-25
+
+**Theme: the host app's window stays closed once you quit it.**
+
+- Start the broker's relaunches without a window (`cc15125`). An extension that uses native messaging gets a LaunchAgent that restarts its host app at login and after every quit, via `open -g -W`. `-g` stops the app from taking focus but still lets it open its window, so ⌘Q or the window's own *Quit and Open Safari Settings…* button put the window straight back on screen. The agent now passes `--viaduct-broker`, and the generated `AppDelegate` orders the window out before it is drawn when it sees that flag. Opening the app yourself sends a reopen event, which shows the window again. See [[Build and Install]].
+
+Verified on a reinstalled Claude in Chrome 1.0.94 conversion: after ⌘Q and after the *Quit and Open Safari Settings…* button, the app came back with `--viaduct-broker`, no window, and its broker listening; `open` on the app showed the window.
 
 ## v1.15.1, 2026-09-25
 
