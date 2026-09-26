@@ -8,6 +8,16 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
+## v1.16.0, 2026-09-26
+
+**Theme: a native-messaging host app runs only while Safari does, and can be quit and deleted.**
+
+- Let the host app stay quit (`e759a30`). The broker LaunchAgent relaunched the app after every quit, so it was always running and Finder refused to move it to the Trash. First attempt: the app booted the agent out on quit. Superseded by the next change, but its setup-button patch stays: the window's *Quit and Open Safari Settings…* button now closes the window, and its label drops "Quit".
+- Run the host app only while Safari does (`86b9f20`). No LaunchAgent. The appex starts the app when a native call finds no broker, through a `<bundle id>.broker:` URL, so the launch is windowless and doesn't take focus. The app quits when Safari quits. A user quit sticks for the rest of that Safari session, because Claude in Chrome polls its native port about every 150 ms and would otherwise bring the app straight back. Install and uninstall remove the agent earlier versions wrote and stop the old app. See [[Build and Install]].
+- Don't let calls queue behind a failed launch (`91d45c3`). See [[Build and Install]].
+
+Verified on Claude in Chrome 1.0.94 in Safari 27 and on a purpose-built probe extension that sends a native message every 3 s. Covered: an on-demand launch with no window, a relaunch after a crash, ⌘Q while Safari polls (the app stayed quit), moving the app to the Trash with Safari running, quitting with Safari, closing the window with and without Safari, and a new Safari session starting the app again.
+
 ## v1.15.3, 2026-09-25
 
 **Theme: a fresh install opens exactly one sign-in tab, and that tab works.**
