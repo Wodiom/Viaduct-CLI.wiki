@@ -125,8 +125,8 @@ Confirms the *compiled* app/appex ids match intent before the bundle moves, abor
 29b. **Pluginkit / unsigned-extension checks**: `pluginkitStatus`, `unsignedExtensionsAllowed` (`build/packager.ts`).
 Reports pluginkit state; for ad-hoc (non-`--team`) builds, warns if Safari's "Allow Unsigned Extensions" is off.
 
-30b. **Install (optional) or relocate**: `installToSafari` / `installBrokerAgent` (`build/installer.ts`).
-With **`--install`**, moves the product into `~/Applications` and (for native messaging) registers the broker LaunchAgent; on failure sets `installFailed` so the CLI exits non-zero. Without `--install`, relocates the signed `.app` out of the throwaway DerivedData to a stable path in the output dir. See [[Build and Install]].
+30b. **Install (optional) or relocate**: `installToSafari` (`build/installer.ts`).
+With **`--install`**, removes a broker LaunchAgent an earlier install left, stops the previous app if it's still running, and moves the product into `~/Applications`; on failure sets `installFailed` so the CLI exits non-zero. Without `--install`, relocates the signed `.app` out of the throwaway DerivedData to a stable path in the output dir. A native-messaging host app needs no install step of its own: the extension starts it on demand and it quits with Safari. See [[Build and Install]].
 
 ---
 
@@ -190,7 +190,7 @@ With **`--install`**, moves the product into `~/Applications` and (for native me
 | **Temp-load** | `--temp-load` (`tempLoadOnly`) | Stages 1, 22, then `writeTempLoadInstructions`; returns success | No `runPackager`, no `xcodebuild`, no install, stage dir only |
 | **No build** | `--no-build` | Stages 1, 22 + `runPackager` + bundle-id patch + native handler; returns | No `buildXcodeProject`, no install |
 | **Full build** | default | All build stages through `buildXcodeProject` + `verifyBuiltBundleId`; relocates the built app |, |
-| **Install** | `--install` | Full build, then `installToSafari` (+ `installBrokerAgent` for native messaging) |, |
+| **Install** | `--install` | Full build, then `installToSafari` |, |
 
 ---
 

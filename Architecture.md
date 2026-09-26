@@ -109,7 +109,7 @@ src/
 | --- | --- |
 | `packager.ts` | Wraps Apple's toolchain: `runPackager` (invokes `safari-web-extension-packager`), `patchProjectBundleIds`, `setBuildVersion`, `writeNativeHandler` / `writeAppBroker` / `unsandboxAppTarget` (the native-messaging + CORS-proxy path), `buildXcodeProject`, `verifyBuiltBundleId`, plus toolchain probes (`pluginkitStatus`, `detectXcodeTeam`, `deriveAppName`, `defaultBundleId`). |
 | `appicon.ts` | `writeAppearanceAwareIcon(...)` writes an Icon Composer `AppIcon.icon` (one white fill plus the extension's glyph; macOS 27 derives Dark/Clear/Tinted from it) next to every asset catalog and wires it into the pbxproj; `sourceIconFor` picks the glyph, `imageSize` sizes it, `glyphStats` / `invertsInDark` decide whether a dark silhouette is repainted white; `xcodeMajorVersion` gates it on Xcode 26+. |
-| `installer.ts` | `installToSafari(...)` moves the built app into `~/Applications` and registers it with LaunchServices/Safari; `uninstallFromSafari`, `listSafariExtensions` / `parsePluginkitList`, and the native-messaging broker LaunchAgent (`installBrokerAgent`). |
+| `installer.ts` | `installToSafari(...)` moves the built app into `~/Applications` and registers it with LaunchServices/Safari; `uninstallFromSafari`, `listSafariExtensions` / `parsePluginkitList`, and cleanup of the broker LaunchAgent earlier installs wrote (`removeLegacyBrokerAgent`). |
 | `tempload.ts` | `writeTempLoadInstructions(...)`, the tiny helper for `--temp-load` (stage-only, no Xcode). |
 | `verify.ts` | `verifyInSafari(bundleId)`, reads `pluginkit` to confirm Safari registered and enabled the freshly installed extension (backs `--verify`). |
 
@@ -154,7 +154,7 @@ writeAppearanceAwareIcon            build/appicon.ts   → (Xcode 26+) AppIcon.i
 writeNativeHandler / writeAppBroker build/packager.ts  → (if proxy hosts or nativeMessaging)
 ── if --no-build: STOP with the project ──
 buildXcodeProject → verifyBuiltBundleId   build/packager → xcodebuild, then confirm compiled ids
-── if --install: installToSafari (+ installBrokerAgent), else moveBundle to a stable path ──
+── if --install: installToSafari, else moveBundle to a stable path ──
 ```
 
 Each stage is documented in depth on the **[[Conversion Pipeline]]** page; per-area detail lives in [[Manifest Transform]], [[Analyzer]], [[Runtime Shim]], [[Input Handling]], and [[Build and Install]]. The CLI surface (flags, subcommands, config file) is in [[CLI Reference]].
