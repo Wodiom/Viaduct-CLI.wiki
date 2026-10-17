@@ -202,6 +202,17 @@ precondition for believing any negative live result. Grant it from the toolbar i
 
 ---
 
+### A12. A reserved command declared as `{}` is listed as an error
+
+**Quirk.** `"_execute_action": {}` is valid in Chrome and common in MV3 manifests. Safari records *"Empty or invalid command in the `commands` manifest entry"* for it and shows that under Settings → Extensions. The command still works: Safari synthesizes `_execute_action`, titled with the extension's name, with or without the entry. One with a shortcut or a description, even an empty one, loads cleanly.
+
+**Symptom.** A red error on Stylus and Violentmonkey in Settings → Extensions, with nothing actually broken.
+
+**Handling.** viaduct drops reserved commands that are a bare `{}`, after the action hotkey is wired (that step reads the declared commands).
+
+**Source.** `src/manifest/manifest.ts` (`dropEmptyReservedCommands`), `c22f8b3`; test `test/empty-reserved-command.test.js`.
+
+---
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.
@@ -524,6 +535,15 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 
 **Source.** `src/runtime/safari-compat-shim.js`, `e859795`; test `test/tabs-setzoom-zero-default.test.js`.
 
+### C16. `action.setIcon` rejects `path` together with `imageData`
+
+**Quirk.** Chrome accepts `setIcon({path, imageData})` and uses the `imageData`. Safari throws *"cannot specify both 'path' and 'imageData'"*.
+
+**Symptom.** Violentmonkey passes both on every icon change, so its toolbar icon never changed. The shim's setter wrapper swallowed the throw, so it only showed up in Safari's own log.
+
+**Handling.** The wrapper sends one source: the `imageData` when it holds an image, otherwise the `path`.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`oneIconSource`), `15f5507`; test `test/action-seticon-one-source.test.js`.
 ## D. DNR & networking
 
 See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations and FAQ]] for the reporting.

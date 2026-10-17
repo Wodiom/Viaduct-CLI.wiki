@@ -194,6 +194,17 @@ The bridge reaches an extension through one of its content scripts. An extension
 
 DNR rules don't apply on `127.0.0.1` ([[Safari Quirks]] D10). Check a blocking or redirect rule against a public host, and send the RPC calls from a separate tab on the test server: a blocked page has no content script to carry them.
 
+### The errors Safari shows under Settings → Extensions
+
+Safari also keeps its own error list per extension: manifest entries it rejected, and errors from the background page. Those appear in the system log, but only as codes with no message and no extension name:
+
+```
+log show --last 2h --style compact --predicate 'process BEGINSWITH "Safari" AND category == "Extensions" AND (eventMessage CONTAINS "Error recorded" OR eventMessage CONTAINS "Exception thrown" OR eventMessage CONTAINS "Promise rejected")'
+```
+
+`WKWebExtensionErrorDomain` codes follow `WKWebExtension.h`: 2 resource not found, 4 invalid manifest, 6 invalid manifest entry, 7 invalid DNR entry, 8 invalid background persistence. `WKWebExtensionContextErrorDomain` 7 is a JavaScript error recorded from the background. The `Exception thrown` and `Promise rejected` lines carry the full message for API calls Safari refused, including ones the shim caught.
+
+To get the messages Settings shows, load the built extension through WebKit's public API: `WKWebExtension(resourceBaseURL:)` on the `.appex`'s `Contents/Resources` returns `errors` with readable descriptions. Loading it into a `WKWebExtensionController` and calling `loadBackgroundContent` adds the runtime errors. Grant the context the extension's requested permissions first (`setPermissionStatus(.grantedExplicitly, for:)`); a bare context has none, so every `chrome.storage` read fails and buries the real errors.
 ### When you can't get at the background console
 
 Step 2 assumes Develop → Web Extension Background Content opens the page you want. Sometimes it doesn't, and a tester who is not sitting next to you will often end up pasting the popup's console instead without either of you noticing: the giveaway is filenames, popup bundles in the output when you asked for the background. Run `location.href` in any inspector to confirm which context you are in before trusting a word of it.
