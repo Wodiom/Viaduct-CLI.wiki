@@ -188,6 +188,12 @@ A port, not `sendMessage`: Safari delivers a content script's `sendMessage` to t
 
 Everything in [[Tested Extensions]] for Claude in Chrome 1.0.91 was driven this way in a hidden Safari Technology Preview (`open -g -j`, tabs created through Apple Events, the extension enabled by editing STP's `WebExtensions/Extensions.plist` while it was closed), including the agent's own chat: type into the composer with `dom value`, click *Send*, poll the panel's text, approve its plan. The pair `viaduct --logs` + this bridge replaces the scratch-copy probe below for most questions.
 
+### Two things the RPC bridge can't do for you
+
+The bridge reaches an extension through one of its content scripts. An extension with none (Tab Session Manager, Floccus, Web Scraper, uBlock Origin Lite in Basic mode) has nothing to talk to on a test page, so convert a copy whose manifest adds an empty content script matching the test server, and keep that copy out of any result you report.
+
+DNR rules don't apply on `127.0.0.1` ([[Safari Quirks]] D10). Check a blocking or redirect rule against a public host, and send the RPC calls from a separate tab on the test server: a blocked page has no content script to carry them.
+
 ### When you can't get at the background console
 
 Step 2 assumes Develop → Web Extension Background Content opens the page you want. Sometimes it doesn't, and a tester who is not sitting next to you will often end up pasting the popup's console instead without either of you noticing: the giveaway is filenames, popup bundles in the output when you asked for the background. Run `location.href` in any inspector to confirm which context you are in before trusting a word of it.

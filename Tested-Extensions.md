@@ -10,6 +10,7 @@ None of this is a promise. A new version of the extension, or of Safari, can inv
 
 - [How to read a status](#how-to-read-a-status)
 - [Verified on the current build](#verified-on-the-current-build-18x)
+- [Stress round, October 2026](#stress-round-october-2026-1160-plus-the-fixes-named)
 - [Verified in the June corpus round](#verified-in-the-june-corpus-round-v140-era)
 - [Converted but not driven yet](#converted-but-not-driven-yet)
 - [Convert something else instead](#convert-something-else-instead)
@@ -55,6 +56,38 @@ None of this is a promise. A new version of the extension, or of Safari, can inv
 | **Bypass Paywalls Clean** | 4.4.3.8 | 3 | ⚠️ Partial | Converts with nothing blocking (6 warnings, all UA sniffs and timers) and the 4.4.3.x line was driven live in the August DNR pass. Its `block` rules apply and its content-script fixes run, so any site BPC handles by blocking a script or editing the DOM works. Two platform limits cap the rest, both measured in [[Safari Quirks]] D1 and D2. Every site whose bypass is a **request-header rewrite is dead**: Safari accepts a `modifyHeaders` rule and never applies it, so viaduct drops them ([[Limitations and FAQ]] 5). Counted from `sites.js`: 135 of 596 sites need one (60 Googlebot `User-Agent`, 77 `Cookie` strip, 4 custom UA, a handful of `Referer`/`X-Forwarded-For`), 281 are block-only, 180 content-script-only. **The Economist is on the dead list**, reported 2026-09-04 against a science article: since BPC 4.3.3.0 (2026-03-15, changelog *"Fix The Economist (user-agent)"*) its bypass is a custom `User-Agent` set on every resource type plus one block regex, and the UA half is inert on Safari. No shim change fixes that; the site also fronts with DataDome and Cloudflare, which challenge curl and headless Chromium, so it can only be probed in a real browser. Second cap: Safari refuses 249 of its 253 `regexFilter` session rules (95 `block_regex` entries use alternation or classes, the Economist's included); the shim salvages the batch rule by rule so the 530 `urlFilter` rules still land. Note for reports: the GitHub zip of `magnolia1234/bypass-paywalls-chrome-clean` is a placeholder (`not-for-install.txt`, no manifest) and viaduct refuses it with `No manifest.json found`; the real bundle is `bypass-paywalls-chrome-clean-master.zip` in the `bpc_uploads` project on gitflic. |
 
 Between them these cover most of the pipeline: manifest transform, shim injection, message routing, action wiring, and the MV3 service-worker to background-page conversion.
+
+---
+
+## Stress round, October 2026 (1.16.0 plus the fixes named)
+
+Twenty-three extensions picked because each leans hard on one subsystem, driven from a hidden Safari Technology Preview on macOS 27 through the `--debug` RPC bridge. The commits in the rows came out of this round and are on `main`, not yet in a release. Features behind a login were left alone, and so was anything that needs a real keystroke, a file dialog or Web Inspector. Extensions with no content script were driven through a test-only copy carrying an empty content script on `127.0.0.1`.
+
+| Extension | Version | MV | Status | Exercised |
+|-----------|---------|----|--------|-----------|
+| **Vimium** | 2.4.2 | 3 | ✅ Working | Link hints across a cross-origin iframe, the Vomnibar with recency-sorted tabs, every tab command, find, `storage.sync` across a restart. Showing the HUD used to kill the tab (`423e994`, [[Safari Quirks]] E19) and zoom reset halved the page (`e859795`). `restoreTab` does nothing: Safari has no `sessions` API. Real keystrokes can't be sent headless, since Vimium only takes trusted events. |
+| **Surfingkeys** | 1.19.2 | 3 | ✅ Working | Help overlay, hints, the tabs omnibar, settings snippets through the `userScripts` emulation, settings from a URL, the PDF viewer. Proxy commands need the `proxy` API, which Safari lacks. |
+| **Refined GitHub** | 26.10.15 | 3 | ⚠️ Partial | Content script and options page work. Logged out it stops by design and API features want a token; no GitHub account was used, so the features themselves are unverified. |
+| **Augmented Steam** | 5.0.0 | 3 | ✅ Working | Regional prices, the ITAD box, player stats, HLTB. Every widget used to be drawn 49 times (`11b831c`, E20). |
+| **Keepa** | 5.72 | 3 | ✅ Working | The price box renders on amazon.de and the options page works. Tracking needs a Keepa account. |
+| **SponsorBlock** | 6.1.6 | 3 | ✅ Working | Segments drawn and auto-skipped, the skip notice and Unskip, SPA navigation, popup and options. Backup "Save to file" opens a failed tab instead of a file: the native download path needs `nativeMessaging`, which SponsorBlock doesn't declare. |
+| **Enhancer for YouTube** | 3.0.19 | 3 | ✅ Working | Player controls injected once, loop, volume boost, the page-world to options-page round trip. |
+| **Language Reactor** | 5.1.8 | 3 | ✅ Working | The subtitle panel and controls on YouTube. Its page script used to be refused by YouTube's CSP (`5b8093d`). Netflix needs an account. |
+| **Immersive Translate** | 1.33.3 | 3 | ✅ Working | Whole-page bilingual translation of a German Wikipedia article and selection translation. PDF and video subtitles not exercised. |
+| **Hypothesis** | 1.1754.0 | 3 | ❌ Blocked | Badge counts and the action toggle work, and `scripting.executeScript` with a borrowed `this` was fixed (`d4b03ee`). The sidebar can't start: its boot script puts `runtime.id` unquoted into a CSS selector, and Safari's id is a bundle id with spaces and parentheses ([[Limitations and FAQ]] 9). |
+| **uBlock Origin Lite** | 2026.1012.1545 | 3 | ✅ Working | On theverge.com, Optimal mode cuts 73 hosts to 16 and ad hosts from 22 to 2; Complete mode leaves 0 ad hosts, with cosmetic filtering applied. Per-site mode changes work. |
+| **Ghostery** | 10.6.8 | 3 | 🚧 Untested | Panel, settings and onboarding render. It blocks nothing until onboarding accepts its terms and telemetry, which was not accepted on anyone's behalf. |
+| **Privacy Badger** | 2026.9.15 | 3 | ✅ Working | theverge.com loads 16 hosts instead of 87, the popup lists the third parties, and the per-domain slider takes effect. Its background used to die at startup twice over (`ee8b963`, `a78248e`). |
+| **Wappalyzer** | 6.12.7 | 3 | ✅ Working | react.dev shows 11 technologies, from JS globals, the DOM and headers. Its background used to load nothing (`8f12407`, G1b). |
+| **Cookie-Editor** | 1.13.0 | 3 | ✅ Working | Cookies with every flag round-trip, the popup lists and deletes them. Import and export aren't drivable headless. |
+| **Violentmonkey** | 2.49.0 | 3 | ✅ Working | Install from a `.user.js` URL, then GM storage, `GM_addStyle`, menu commands and cross-origin `GM_xmlhttpRequest`. The request used to fail with "Offscreen document disconnected" (`2bc90ba`, C2a), and the install page rendered in quirks mode (`4b46652`, F6). `@run-at document-start` arrives late (C3). |
+| **Stylus** | 2.4.14 | 3 | ✅ Working | Installing GitHub Dark from a `.user.css` URL styles github.com, a `@var` style applies, and an edit restyles an open page live. Every Stylus page used to hang on "Loading..." (`807e7cd`, C7a), the `.user.css` redirect never happened (`4306790`, D9), its installer frame came up empty (`66ebcd4`, B4a) and its SPA reply was rejected (`96573ff`, C14). Its own-page detection compares against `getURL("")`, which B4 keeps lowercase. |
+| **Tab Session Manager** | 7.4.0 | 3 | ✅ Working | Save all windows, close them, restore into new windows. A pinned tab used to be saved once per window (`d7f2f01`, C12). Timed auto-save across a restart and JSON import not exercised. |
+| **Web Scraper** | 1.111.13 | 3 | ✅ Working | A sitemap scrape of the webscraper.io test site stores 12 rows in about 8 s. The side panel used to be blank (`9692656`), the scrape request gave up after 30 s (`cdf0baa`), and the scraper stored nothing while waiting on navigation events (`1b72267`, C13). The Web Inspector panel and CSV download not exercised. |
+| **Zotero Connector** | 5.0.217 | 3 | ❌ Blocked | Its background used to be empty (`8c9f649`, G1c); now it boots, starts its offscreen document and fetches translators from repo.zotero.org. Translators can't run: they are evaluated in a manifest `sandbox` page, and Safari refuses eval there (A11). |
+| **Floccus** | 5.11.0 | 3 | ❌ Blocked | Converting it used to hang for over half an hour (`5664653`). The dashboard works, but Safari has no bookmarks API, so there are no real bookmarks to sync. |
+| **Tampermonkey** | 5.5.1 | 3 | ✅ Working | Opening a `.user.js` URL reaches the install page through the redirect emulation (D9), and the installed script runs with GM storage, `GM_addStyle`, menu commands and cross-origin `GM_xmlhttpRequest`. `@run-at document-start` arrives late (C3). |
+| **AdGuard AdBlocker** | 5.5.3 | 3 | ✅ Working | 712 session rules plus two static rulesets; cnn.com made no request to an ad host out of 250. The popup renders. Blocked counts stay at 0, since Safari reports no rule matches. |
 
 ---
 

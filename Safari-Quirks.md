@@ -192,6 +192,16 @@ precondition for believing any negative live result. Grant it from the toolbar i
 
 ---
 
+### A11. Manifest `sandbox` pages aren't sandboxed, so they can't evaluate code
+
+**Quirk.** Chrome runs the pages listed in `sandbox.pages` in a unique origin with a CSP that allows `eval`, which is how an MV3 extension runs code it downloads. Safari loads them as ordinary extension pages: same origin, and `eval` refused even when the page's own meta CSP lists `'unsafe-eval'` (*"Refused to evaluate a string as JavaScript because 'unsafe-eval' or 'trusted-types-eval' is not an allowed source"*).
+
+**Symptom.** Whatever the sandbox was for fails. Zotero Connector evaluates every site translator there, so it finds the arXiv translator and then cannot run its detect step: no page is ever recognized and nothing can be saved.
+
+**Handling.** None found. Listed in [[Limitations and FAQ]] 8.
+
+---
+
 ## B. Origins, URLs & scheme
 
 Safari serves an extension from a **different per-install origin** than Chrome: the scheme is `safari-web-extension://` and the host is a per-install **UUID**, not the Chrome extension ID. Anything that hardcodes the Chrome origin, scheme, or ID breaks. See [[Analyzer]] for the flags and [[Runtime Shim]]/`src/convert.ts` for the rewrites.
@@ -243,6 +253,16 @@ Resource loading pins one end of it down: Safari's resource server is case-sensi
 Ports needed their own path: a port's `sender` is the same fresh-object-per-read getter, but unlike a message listener there is no argument slot to hand the clone through — `onConnect` delivers the Port itself, and bundles read `port.sender` off it at connect time to decide privilege (uBlock: `origin !== undefined ? origin === getURL('').slice(0,-1) : url.startsWith(…)`, where the url fallback can never pass against the uppercase `sender.url`). The onConnect wrapper now installs the corrected sender on the native port where the slot allows it (plain assignment, then `defineProperty` with `writable: true`, because bundles assign `port.sender = undefined` from strict-mode modules and a read-only slot would throw inside their handler), and where Safari refuses both it substitutes a memoized delegating Port that differs in `sender` alone — same object for every listener, and the port argument in its `onMessage`/`onDisconnect` callbacks is swapped for the wrapper so identity-keyed bookkeeping (`Map`, `indexOf`) keeps matching. A sender not on the extension's own origin passes through on the untouched native port, so a web page can never be handed a privileged origin. Test: `test/port-sender-origin.test.js`.
 
 **Source.** `src/runtime/safari-compat-shim.js` (`patchGetURL`, `senderWithFixedUrl`), `bf014e0`; test `test/geturl-host-case.test.js`.
+
+### B4a. A URL built from `getURL("")` doesn't load
+
+**Quirk.** B4 keeps `getURL("")` lowercase so origin comparisons match. Safari's resource server is case-sensitive on the host, and a bundle that builds resource URLs from that root asks for a host that doesn't exist. Measured from an extension page: `fetch` and XHR fail with "Load failed", a `Worker` errors, an iframe loads an empty document, `tabs.create` opens a blank tab.
+
+**Symptom.** Stylus builds its offscreen document's URL as `getURL("") + "offscreen.html"`. The emulated offscreen frame came up empty, no style could be compiled, and its installer page never left "Loading...".
+
+**Handling.** The loaders an extension reaches through the shim put the host back in Safari's case: `fetch`, XHR, `tabs.create`/`update`, `windows.create` and the emulated offscreen frame (whose client still reports the URL as the extension wrote it, since that is what it compares against). Comparisons against `getURL("")` stay as B4 left them; Stylus's own-page detection is one that loses. `Worker` and DOM `src` setters aren't covered.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`c2sCanonOwnUrl`), `66ebcd4`; test `test/own-origin-host-case-loads.test.js`.
 
 ### B3. `use_dynamic_url` on web-accessible resources
 
@@ -302,6 +322,16 @@ Ports needed their own path: a port's `sender` is the same fresh-object-per-read
 
 ---
 
+### C2a. Ports and the worker bus to the offscreen document go nowhere
+
+**Quirk.** The emulated offscreen document is an iframe of the background page, and Safari never delivers runtime messaging within the sending page. C2 covered `clients[].postMessage`. Two more channels fail the same way: a `runtime.connect` port the background opens (it disconnects at once, because the only `onConnect` listener is in its own iframe), and messages the offscreen document posts to `navigator.serviceWorker.controller` or `ready.active` (the page-side tunnel is a `runtime.connect` port too).
+
+**Symptom.** Violentmonkey opens a port named `offscreen` right after `createDocument` and runs `GM_xmlhttpRequest` over the worker bus: every request failed with "Offscreen document disconnected", and once the port held, it hung without a reply.
+
+**Handling.** The iframe's `onConnect` listeners get one end of a local port pair (JSON across, a task later, like a runtime port). The offscreen document's worker messages go straight into the hosting page as the `message` event a worker would see, with the offscreen client as `event.source`; replies dispatched at the offscreen document name its emulated worker as their source. Payloads are cloned, so a receiver that writes to what it got doesn't hit the sender's frozen object.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`__localPortPair`, `__c2sOffscreenHost`), `2bc90ba`; test `test/offscreen-same-page-channels.test.js`.
+
 ### C3. `chrome.userScripts` has no Safari equivalent, and a registry alone runs nothing
 
 **Quirk.** Safari has no dynamic user-script API. The shim keeps a coherent
@@ -346,6 +376,8 @@ is the first thing to test with a `--debug` build.
 
 ---
 
+**Update, October 2026.** Tampermonkey 5.5.1 runs userscripts now: installed from a `.user.js` URL, a test script got working GM storage, `GM_addStyle`, menu commands and cross-origin `GM_xmlhttpRequest`. The late arrival of `document-start` scripts described above is still true, for Violentmonkey as well.
+
 ### C4. `windows.create` resolves a Window with no `tabs`
 
 **Quirk.** Chrome guarantees the Window resolved by `windows.create` carries its `tabs` array, unlike `windows.get` where it depends on the `populate` option. Safari leaves it undefined.
@@ -376,6 +408,8 @@ is the first thing to test with a `--debug` build.
 **Read A8 first.** Every negative result here is only as good as the host-access grant behind it, and the grant resets on every `--install`.
 
 **Source.** `src/runtime/safari-compat-shim.js`; tests `test/history-state-updated.test.js`, `test/history-nav-content-script.test.js`.
+
+**Re-measured, October 2026.** "No navigation events at all" doesn't hold as stated. In Stylus's background (which declares `webNavigation` and registers its listeners at load), `webNavigation.onBeforeNavigate`, `onCommitted` and `tabs.onUpdated` all arrived for a full page load, including to a listener the debug bridge added later.
 
 ### C6. `tabs.onActivated` never fires in a converted background page
 
@@ -408,6 +442,16 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 
 **Source.** `src/runtime/safari-compat-shim.js` (the `__c2sSwBridge` block); test `test/sw-message-bridge.test.js`.
 
+### C7a. A service-worker controller promises a fetch handler nobody runs
+
+**Quirk.** C7's emulation reported a `controller`, which tells a page its requests go through the worker's `fetch` handler. A converted background is a page and serves nothing.
+
+**Symptom.** Stylus writes `<script src="data?…">` into every page and answers it from `onfetch`, and only asks its API instead when there is no controller. Every Stylus page (popup, manager, editor, installer) waited forever on data nothing served.
+
+**Handling.** Conversion checks whether the source worker, or a script it imports, handles `fetch` (`onfetch =` or `addEventListener("fetch")`). If it does, the emulation leaves `controller` null, and `ready.active` still carries messages to the background.
+
+**Source.** `src/runtime/shim.ts` (`backgroundHandlesFetch`), `src/runtime/safari-compat-shim.js`, `807e7cd`; tests `test/background-handles-fetch.test.js`, `test/sw-message-bridge.test.js`.
+
 ### C8. `chrome.debugger` has no dialog hook, and a native dialog in a driven tab is a dead end
 
 **Quirk.** Chrome pauses a page on `alert`/`confirm`/`prompt` while a debugger is attached, reports `Page.javascriptDialogOpening`, and the agent answers with `Page.handleJavaScriptDialog`. Safari has no such hook: a native dialog in a tab the agent is driving blocks it until a human clicks, and no extension API can dismiss it.
@@ -439,6 +483,46 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 **Source.** `src/runtime/safari-compat-shim.js` (the `tabGroups` block); test `test/tabgroups-query-filter.test.js`.
 
 ---
+
+### C12. A pinned tab belongs to every window
+
+**Quirk.** Measured with one pinned tab and five windows: `tabs.query({})` returns it five times (same id, its home `windowId` each time), a query for another window includes it with the home window's id, and `windows.getAll({populate:true})` lists it under every window. In Chrome a tab is in exactly one window.
+
+**Symptom.** Tab Session Manager saved all five copies, and a restore would have created one pinned tab per window, more each time.
+
+**Handling.** Query results list each tab once and leave out tabs whose `windowId` isn't the window asked about; populated `windows.*` results do the same. An answer with nothing to drop is returned as Safari gave it.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`oneWindowPerTab`, `wrapWindowTabs`), `d7f2f01`, `b2ba5cc`; test `test/pinned-tab-one-window.test.js`.
+
+### C13. A `webNavigation` stub tells a bundle events are coming
+
+**Quirk.** Not Safari's: in Chrome, an extension without the `webNavigation` permission has no `chrome.webNavigation`, and bundles feature-detect on that. The shim backfilled an inert namespace into every extension.
+
+**Symptom.** Web Scraper decides whether to wait on navigation events with `chrome.webNavigation !== undefined`, and it doesn't declare the permission. The shim's inert backfill made its scraper window wait for page loads that were never reported, so every page timed out and a scrape stored no rows.
+
+**Handling.** The backfill now follows Chrome: `chrome.webNavigation` exists only when the manifest asks for the permission (required or optional) or Safari already provides it. Without it, Web Scraper falls back to its other signals and the scrape completes.
+
+**Source.** `src/runtime/safari-compat-shim.js`, `1b72267`; test `test/webnavigation-backfill-needs-permission.test.js`.
+
+### C14. `documentId` is validated when it comes back
+
+**Quirk.** Safari checks a `documentId` wherever an extension hands one back: `tabs.sendMessage(tabId, msg, {documentId: "140"})` rejects with *"'140' is not a document identifier"*.
+
+**Symptom.** The emulated `onHistoryStateUpdated` reported the tab id as the `documentId`. Stylus answers each SPA navigation with exactly that call, so the page never learned its URL had changed.
+
+**Handling.** The synthesized event carries the relaying content script's real `sender.documentId` when there is one and leaves the field out otherwise.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`__emitNav`), `96573ff`; test `test/history-state-updated.test.js`.
+
+### C15. `tabs.setZoom(0)` sets 50%
+
+**Quirk.** Chrome treats a zoom factor of 0 as "reset to the default". Safari clamps it to its minimum, 50%.
+
+**Symptom.** Vimium's zoom reset halved the page.
+
+**Handling.** The shim treats 0 as a request for the default zoom.
+
+**Source.** `src/runtime/safari-compat-shim.js`, `e859795`; test `test/tabs-setzoom-zero-default.test.js`.
 
 ## D. DNR & networking
 
@@ -507,6 +591,24 @@ Point 3 re-measured on **Safari 27.0 / macOS 27.0** (2026-09-22): a `responseHea
 **Handling.** `applyDnr` counts `regexFilter` rules in static rulesets and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing. For the dynamic path the shim retries a rejected call rule by rule and keeps whatever Safari accepts; if nothing lands at all the original error still surfaces, so a wholly rejected update can't masquerade as success. A `--debug` build additionally tallies the refusals by reason (`[c2s] DNR refused x249: …`), which is the only way to tell "Safari took 534 of 783" apart from "the extension asked for the wrong thing".
 
 **Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, `78976ab`, `479d518`.
+
+### D9. `redirect` rules are accepted and never redirect
+
+**Quirk.** Safari accepts a DNR `redirect` rule and lists it back from `get{Session,Dynamic}Rules`, but a top-level navigation it matches loads the original page. Measured on Safari Technology Preview with all-website access, for `url`, `extensionPath` and `regexSubstitution` redirects alike, with a `block` rule in the same store blocking as the control. On top of that, a `regexFilter` with alternation (`\.user\.(?:css|less|styl)`) is refused outright (D2), while `(?:…)` groups and a `responseHeaders` condition are accepted.
+
+**Symptom.** Stylus installs a `.user.css` from any site through such a redirect to its install page, and Tampermonkey does the same for `.user.js`: the script displayed as plain text instead.
+
+**Handling.** The shim keeps the redirect and allow rules an extension registers, as written (a JS `RegExp` has alternation), and redirects matching top-frame navigations from the background page with `tabs.update`. Priority and allow rules decide as in Chrome; `requestDomains`, `excludedRequestDomains`, `tabIds` and the other conditions that can be judged for a navigation are honored, and a rule keyed on an initiator or `domainType` isn't applied. A response-header condition can't be evaluated (Safari reports no response headers) and is ignored. Dynamic rules persist in `storage.local`, session rules in `storage.session`. Sub-frame and subresource redirects are out of reach.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`dnrNoteNavRules`, `dnrNavRedirectFor`), `4306790`; test `test/dnr-main-frame-redirect.test.js`.
+
+### D10. DNR rules don't apply on `127.0.0.1`
+
+**Quirk.** A `block` rule for a page or an XHR on `127.0.0.1` does nothing, while the same rule for example.com blocks it.
+
+**Symptom.** Only in testing: a local test server is the wrong place to check a DNR rule.
+
+**Handling.** None needed in viaduct. Test DNR behavior against a public host ([[Testing and Debugging]]).
 
 ### D3. Enabled rule count over Safari's limit
 
@@ -853,6 +955,26 @@ This is the mechanism behind the `8acef29` bisect ("Safari resolves delivery thr
 
 ---
 
+### E19. A privileged call from an extension frame inside a web page kills the tab
+
+**Quirk.** An extension page embedded in a web page runs in the web content process. If it calls a privileged API there (`tabs.query` was the one), WebKit's process check terminates the whole tab.
+
+**Symptom.** Showing Vimium's HUD closed the tab: the shim's tab-group pruning ran `tabs.query` from Vimium's HUD iframe.
+
+**Handling.** In such a frame the shim relays privileged calls to the background (`__c2sFrameApi`) instead of making them in place. `scripting` can't be covered: WebKit materializes it in those frames after the shim has run.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`c2sFramedInWebPage`), `423e994`; test `test/extension-frame-privileged-relay.test.js`.
+
+### E20. A content-script group runs once per granted pattern
+
+**Quirk.** Safari evaluates a content-script group once for every granted origin pattern that matches the page's host. Measured: two granted patterns, two runs; four, four. All repeats happen in the same task.
+
+**Symptom.** Augmented Steam has 49 patterns on `*.steampowered.com`, and every store page drew each widget 49 times.
+
+**Handling.** viaduct guards each content-script file with a per-document mark that clears on the next task, so one injection runs once and a real reinjection still runs.
+
+**Source.** `src/input/stage.ts` (`guardContentScriptReruns`), `11b831c`; test `test/content-script-rerun-guard.test.js`.
+
 ## F. UI & rendering
 
 See [[Runtime Shim]] for the injected sizing/theme/download logic.
@@ -937,6 +1059,16 @@ It is gated twice, because making `<body>` a scroll container has a cost — an 
 
 ---
 
+### F6. Tags ahead of the doctype put the page in quirks mode
+
+**Quirk.** Anything but whitespace or comments before `<!DOCTYPE html>` makes WebKit render the page in quirks mode.
+
+**Symptom.** Violentmonkey's install page has a doctype and no `<head>`. The shim's script tags were prepended to the file, and the page rendered as `BackCompat`.
+
+**Handling.** On a page with no `<head>`, the tags go right after the doctype.
+
+**Source.** `src/runtime/shim.ts` (`insertAtHeadStart`), `4b46652`; test `test/html-inject-keeps-doctype-first.test.js`.
+
 ## G. Service worker & bundlers
 
 The MV3→background-page conversion (A1) has to reproduce the service-worker environment on a classic HTML page. See [[Manifest Transform]] and [[Runtime Shim]].
@@ -969,6 +1101,26 @@ if (typeof importScripts === "function") {
 **Handling.** `neutralizeImportScripts` resolves a leading `/` from the extension root and everything else from the worker's directory. Worth knowing for the next bug in this area: hoisting and neutralizing are separate decisions, so a resolution failure never announces itself — it silently strips code the extension needs.
 
 **Source.** `src/runtime/shim.ts` (`neutralizeImportScripts`); test `test/importscripts-root-absolute.test.js`.
+
+### G1b. `importScripts(chrome.runtime.getURL("x"))` names a file too
+
+**Quirk.** Not Safari's: a conversion gap. `getURL("js/a.js")` is as static as a literal, but relative to the extension root.
+
+**Symptom.** Wappalyzer's worker is three such calls. The converter treated them as dynamic, hoisted nothing and still neutralized the calls, so its background ran no code.
+
+**Handling.** A `getURL` literal counts as the root-absolute literal `"/x"`, in the converter and the analyzer.
+
+**Source.** `src/runtime/shim.ts` (`rootLiteralsFromGetURL`), `8f12407`; test `test/importscripts-geturl.test.js`.
+
+### G1c. A worker that imports a list
+
+**Quirk.** Also a conversion gap. Zotero Connector's worker imports its whole background as `for (let script of scriptsToImport) self.importScripts('./' + script)`.
+
+**Symptom.** The `'./'` prefix was taken for a target, and since that is the worker's own directory it existed: `background.html` got `<script src="./">` and none of the listed scripts.
+
+**Handling.** Only a whole string literal names a file, and only a file counts. An argument that is a prefix or suffix plus the variable of a `for…of` over a literal string array (inline, or declared in the same file) hoists every listed name in order. The analyzer uses the same classification.
+
+**Source.** `src/runtime/shim.ts` (`importScriptsTargets`), `8c9f649`; test `test/importscripts-literal-list.test.js`.
 
 ### G2. Webpack chunk pre-registration & subdir SW polyfill path
 

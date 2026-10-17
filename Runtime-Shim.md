@@ -233,11 +233,43 @@ Live: Claude in Chrome's browser bridge, `wss://bridge.claudeusercontent.com/chr
 
 `chrome.offscreen.createDocument` is emulated as a hidden extension-origin iframe (above). Because Safari's native `sendMessage` broadcasts to all extension-origin documents and the offscreen page registers its real `onMessage` listeners, the SW→offscreen messaging the extension already wrote works unchanged, replies are delivered by polling a reply key so a streamed response isn't split or reordered. The same commit adds a **conversion-time** `chrome-extension:` → `safari-web-extension:` scheme rewrite (`CHROME_SCHEME_RE` in `stage.ts`): idioms like `sender.url.startsWith("chrome-extension://")` (Tampermonkey's `INTERNAL_PAGE_PROTOCOLS`) can never match on Safari. The regex deliberately **preserves concrete-host URLs** (`chrome-extension://<id>/oauth_callback.html`) and origin-spoofing literals, rewriting only scheme-only and wildcard-host occurrences. See `test/scheme-rewrite.test.js`, `test/offscreen-response.test.js`, `test/self-page-url-rewrite.test.js`.
 
+### The offscreen document's other channels (`2bc90ba`)
+
+The emulated offscreen iframe also answers a `runtime.connect` from its background (a local port pair handed to the iframe's own `onConnect` listeners) and takes messages posted to its emulated worker straight into the hosting page, with `event.source` set both ways and payloads cloned. See [[Safari Quirks]] C2a.
+
 ### Dark-mode page injection
 
 `injectShimIntoHtmlPages` also injects a `c2s-color-scheme` style (`:root{color-scheme:light}` + a white `body`) into any page that doesn't already declare a color scheme, `pageHandlesDarkMode` checks the inline HTML, a `<meta name="color-scheme">`, and each linked local stylesheet (root-absolute hrefs resolve from the extension root, not the page's directory) before deciding. Extensions that never accounted for dark mode would otherwise render dark-on-dark or with a transparent background in Safari's dark appearance. Commit `7acf2ca`; test `test/color-scheme-inject.test.js`.
 
 The floor paints **`body`, never `html`**. Plenty of extensions choose their theme at runtime instead of in CSS — TWP's popup and options page append `html *{background-color:#181a1b!important}` when `matchMedia("(prefers-color-scheme: dark)")` reports dark, Bitwarden and Tampermonkey ship theme CSS inside the app bundle — and none of that is visible in the markup, so those pages are classified light. A floor on `html` is unbeatable there (`html *` matches the body, never the root): the canvas stayed white behind the app's own dark UI and the page rendered in two themes at once, e.g. TWP's centered 1200px options column dark with white margins either side. On `body` the same rule still whitens the canvas for a genuinely light page — a transparent `html` propagates the body background to the canvas — and the app's own rule wins the moment it lands. See [[Safari Quirks]] F2.
+
+### Top-frame DNR redirects (`4306790`)
+
+The `update{Session,Dynamic}Rules` wrapper keeps every `redirect` and `allow` rule an extension registers, before Safari sees it, and the background page performs matching top-frame redirects with `tabs.update`, because Safari never applies them and refuses many of their patterns. See [[Safari Quirks]] D9.
+
+### Loading URLs built from `getURL("")` (`66ebcd4`)
+
+`fetch`, XHR, `tabs.create`/`update`, `windows.create` and the offscreen frame put an own-origin URL's host back in Safari's case, since `getURL("")` is deliberately lowercase. See [[Safari Quirks]] B4a.
+
+### Namespaces only where Chrome has them (`9692656`, `1b72267`)
+
+`chrome.devtools` is stubbed only in the manifest's `devtools_page` or where Safari already provides it, and `chrome.webNavigation` only when the manifest asks for the permission. Bundles feature-detect both, and a stub in the wrong place sent Web Scraper's side panel and scraper window down paths that can't work. See [[Safari Quirks]] C13.
+
+### One window per tab (`d7f2f01`)
+
+`tabs.query` and populated `windows.*` results list a pinned tab once, under its own window, because Safari lists it in every window. See [[Safari Quirks]] C12.
+
+### Replies that take minutes (`cdf0baa`)
+
+The storage relay between an extension page and the background used to give up after 30 s. When the background's listener returned `true` or a Promise, it now writes a pending record and refreshes it every 10 s, and the sender keeps waiting while that heartbeat is fresh. A receiver that disappears still times out. Live case: Web Scraper's `scrape` request resolves only when the scraper window closes.
+
+### Namespace methods off their namespace (`d4b03ee`, `eb25582`)
+
+A method copied off its namespace (`const exec = chrome.scripting.executeScript`) and called with a foreign `this` resolves undefined in Safari without running. Methods on namespace prototypes are rebound so they work either way. A prototype with nothing above it is skipped, whichever realm's `Object.prototype` it is.
+
+### `webRequest` option enums and stable events (`ee8b963`, `a78248e`)
+
+Safari has no `OnBeforeSendHeadersOptions` and friends; the shim adds them, leaving out `EXTRA_HEADERS`. Safari also hands a later read of `webRequest.onBeforeRequest` a fresh event object, so the sanitized events are pinned on the namespace.
 
 ### The catch-all safety net (`75d6cd2`)
 

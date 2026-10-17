@@ -17,6 +17,9 @@ If something here bites you, please **don't** open a conversion bug. Read the re
   - [`declarativeNetRequest` header rules do nothing in Safari](#5-declarativenetrequest-header-rules-do-nothing-in-safari)
   - [APIs with no Safari equivalent are stubbed](#6-apis-with-no-safari-equivalent-are-stubbed)
   - [Platform-internal issues that are NOT converter bugs](#7-platform-internal-issues-that-are-not-converter-bugs)
+  - [Code evaluated in a `sandbox` page can't run](#8-code-evaluated-in-a-sandbox-page-cant-run)
+  - [`runtime.id` is a bundle id, not a URL host](#9-runtimeid-is-a-bundle-id-not-a-url-host)
+  - [No bookmarks API](#10-no-bookmarks-api)
 - [Requirements](#requirements)
 - [FAQ](#faq)
 - [Issue taxonomy, which template to file](#issue-taxonomy--which-template-to-file)
@@ -108,6 +111,18 @@ Some failures you'll see in Safari originate **inside WebKit / the OS**, downstr
 If you hit one of these, treat it as a **platform report** (or a site/SDK issue), not a viaduct conversion bug.
 
 ---
+
+### 8. Code evaluated in a `sandbox` page can't run
+
+Safari doesn't sandbox the pages in `sandbox.pages`, and evaluating a string there is refused even though the page's own CSP allows it. An extension that downloads code and runs it there (Zotero Connector's site translators) loads and then can't do its job. See [[Safari Quirks]] A11.
+
+### 9. `runtime.id` is a bundle id, not a URL host
+
+Safari's `runtime.id` is the app extension's bundle id, for example `com.viaduct.Foo.Extension (TEAMID)`. viaduct rewrites the common ways bundles compare it against URLs, but code that drops it into a CSS selector or an HTML attribute unquoted gets an invalid selector. Hypothesis does that in its boot script, and its sidebar never starts.
+
+### 10. No bookmarks API
+
+Safari has no `chrome.bookmarks`. The shim keeps an in-memory tree so the API answers, but it isn't Safari's bookmarks, so a bookmark sync extension like Floccus has nothing real to sync.
 
 ## Requirements
 
