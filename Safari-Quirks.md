@@ -493,6 +493,16 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 
 **Source.** `src/runtime/safari-compat-shim.js` (the `tabGroups` block); test `test/tabgroups-query-filter.test.js`.
 
+### C11. `permissions.contains` throws for a permission name Safari doesn't implement
+
+**Quirk.** Safari's native `permissions.contains`, `request` and `remove` check every name in `permissions` against the ones Safari implements, and throw for anything else: *"Invalid call to permissions.contains(). The 'permissions' value is invalid, because 'privacy' is not a valid permission."* Chrome answers `false` for an optional permission the user hasn't granted. viaduct strips Safari-unsupported names such as `privacy` from the manifest, so the extension can never hold them, but its code still asks.
+
+**Symptom.** Whatever awaited the call dies with that error. Live on AdGuard AdBlocker 5.5.3: its engine start checks `contains({permissions: ['privacy']})` for the WebRTC stealth option, so the background logged *"Cannot be started"* and no filtering ever ran.
+
+**Handling.** The shim keeps the native methods and catches only that rejection, thrown or as a rejected promise. It then answers the way the manifest-based backfill does when there is no native at all: `contains` and `request` resolve `true` for a name the manifest declares and `false` otherwise, and `remove` resolves `false`. Every other native error still surfaces.
+
+**Source.** `src/runtime/safari-compat-shim.js` (the `chrome.permissions` block), `d1226eb`; test `test/permissions-invalid-name.test.js`.
+
 ---
 
 ### C12. A pinned tab belongs to every window
@@ -608,9 +618,19 @@ Point 3 re-measured on **Safari 27.0 / macOS 27.0** (2026-09-22): a `responseHea
 
 **How narrow, measured.** Bypass Paywalls Clean registers 802 session rules in one call, of which 253 carry a `regexFilter`; the rest it has already converted to `urlFilter` itself. Safari refused **249 of those 253**, every one with *"`regexFilter` is not a supported regular expression"*, and accepted all 530 `urlFilter` rules. The refused patterns use nothing exotic — alternation (`(a|b)`, 205 rules), `\w`/`\d` classes (48), `[…]` classes (34), `{n,m}` (20); no lookahead or backreferences anywhere. Treat `regexFilter` as effectively unusable on Safari and `urlFilter` as the only reliable form.
 
-**Handling.** `applyDnr` counts `regexFilter` rules in static rulesets and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing. For the dynamic path the shim retries a rejected call rule by rule and keeps whatever Safari accepts; if nothing lands at all the original error still surfaces, so a wholly rejected update can't masquerade as success. A `--debug` build additionally tallies the refusals by reason (`[c2s] DNR refused x249: …`), which is the only way to tell "Safari took 534 of 783" apart from "the extension asked for the wrong thing".
+**Handling.** `applyDnr` counts `regexFilter` rules in static rulesets and **warns** (doesn't strip), advising `urlFilter` where possible and per-rule testing. On the dynamic path, Safari validates the whole batch synchronously and throws naming the first rule it refuses (*"an error with rule at index 711: Rule with id 720 is invalid"*). A refused call never reaches the rule compiler, so the shim drops that one rule and resubmits, repeating until Safari accepts the batch. It only drops when the index and the id point at the same rule. A batch Safari rejects asynchronously still falls back to the old rule-by-rule retry, which keeps whatever Safari accepts. That fallback is slow because every accepted call recompiles the content rule list (about 7 s per call on AdGuard's list), which is why the synchronous path comes first. If nothing lands at all, the original error still surfaces, so a wholly rejected update can't pass for success. A `--debug` build tallies the refusals by reason (`[c2s] DNR updateSessionRules dropped x2 before sending: …`, `[c2s] DNR refused x249: …`), which is the only way to tell "Safari took 534 of 783" apart from "the extension asked for the wrong thing".
 
-**Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, `78976ab`, `479d518`.
+**Source.** `src/manifest/dnr.ts` (`applyDnr`), `src/runtime/safari-compat-shim.js`, `55d8b0e`, `78976ab`, `479d518`, `16f1650`.
+
+### D8. Four of Chrome's resource types are refused outright
+
+**Quirk.** Submitting one rule per resource type to `updateSessionRules`, Safari refuses `object`, `csp_report`, `webtransport` and `webbundle` with *"The value in the `resourceTypes` array is invalid"*. It accepts the other eleven. As with D2, one such rule in a dynamic batch fails the whole call.
+
+**Symptom.** AdGuard AdBlocker builds a 722-rule session batch at startup that includes a `csp_report` rule. The call failed and the shim's rule-by-rule retry took over at about one rule per 7 s, so AdGuard's engine start sat waiting for over an hour and never finished.
+
+**Handling.** Before the call, the shim removes those four types from each rule's `resourceTypes` and `excludedResourceTypes`. Safari never classifies a request as one of them, so a rule left with no type can match nothing and is dropped. An exclusion list emptied this way is replaced by an explicit list of every Safari type, because a condition with neither list stops matching `main_frame` (Chrome's default), which the extension's rule did match. The extension's own rule objects are copied, never mutated. Static rulesets need nothing: Safari skips an invalid static rule at load.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`stripRefusedTypes` next to `stripModifyHeaders`), `16f1650`; test `test/dnr-unsupported-resource-types.test.js`.
 
 ### D9. `redirect` rules are accepted and never redirect
 
@@ -972,6 +992,16 @@ This is the mechanism behind the `8acef29` bisect ("Safari resolves delivery thr
 **Handling.** The identity polyfill remembers the URLs of the tabs the background opens on a page-bridge origin (`__c2sBridgeTabs`, kept for 60 s). It keeps URLs, not tab ids, because an id from the context that died means nothing to the next one: `tabs.get` on it fails after the reload. The URL is recorded before `tabs.create` resolves, so a context killed right after still leaves it behind. While alive, the opening context polls the tab once a second and records each URL it redirects to on the same origins. On each load the polyfill finds the open tabs at those URLs and pings each one's relay with `tabs.sendMessage`. A tab whose relay does not answer is reloaded, so the new document gets content scripts bound to the running context. Each URL is reloaded at most twice: if site access is still on Ask, no content script runs and none will ever answer, and without the cap every background wake within the minute would reload the tab. The user's own tabs on those origins are never touched. Verified in Safari 27 after clearing the extension's data: the install opened one sign-in tab, a later load reloaded it once, and Authorize completed and landed on `claude.ai/chrome/installed` with the extension signed in. See [[OAuth Bridge]].
 
 **Source.** `src/templates/identity-polyfill.js` (the `__c2sBridgeTabs` block), `src/templates/page-bridge-cs.js` (the `__bridgeRelayPing` listener); test `test/oauth-relay-reload.test.js`.
+
+### E18. The shim's own ports reached the extension, and the guard against it lived on a wrapper WebKit replaces
+
+**Quirk.** Two facts. First, the shim talks to the background over named `runtime.connect` ports: `__c2sPanelPort` (opened by the side panel and by every action popup), `__viaduct-keepalive`, `__viaduct-cdp-keepalive`, `__c2sSwBridge`, and `__viaduct-rpc` in `--debug` builds. Safari dispatches each one to every `onConnect` listener in the background, the extension's included, where Chrome would never show it those ports. Second, WebKit holds event objects weakly. The `addListener` override `wrapOnConnect` installs on the `runtime.onConnect` instance at boot can be gone by the time the bundle registers: a later read returns a fresh event object that only inherits the native `addListener` from the shared event prototype. Measured over the RPC bridge in a running background, `runtime.onConnect.__c2sWrapped` read back unset and the instance's `addListener` was the prototype's own. This is the same churn A10a and the webRequest sanitizer (E15) ran into.
+
+**Symptom.** AdGuard AdBlocker throws on any port name it doesn't know (`throw new Error(\`There is no such pages ${port.name}\`)`), once on connect and again on disconnect. Every popup open added *"Error: There is no such pages __c2sPanelPort"* to the background console. AdGuard registers its `onConnect` listener during async init, after the churn, so it always landed on the native `addListener`.
+
+**Handling.** Shim listeners are tagged with `internalListener()` and register unwrapped. Extension listeners are wrapped to skip any port whose name starts with `__c2s` or `__viaduct`. The wrap is installed on the instance and also on the shared event prototype, and the prototype version only applies when `this` is the live `runtime.onConnect` (re-read at call time), so every other event that shares the prototype stays native. `removeListener` and `hasListener` translate the caller's own function on both paths. The sender normalization `wrapOnConnect` already did (B4) rides the same wrapper, so it now reaches late registrations too.
+
+**Source.** `src/runtime/safari-compat-shim.js` (`isInternalPort`, `internalListener`, `wrapOnConnect`), `e8d0b92`; test `test/internal-port-hidden.test.js`. In an extension frame inside a web page the shim registers none of its own `onConnect` listeners: while that frame holds one, Safari delivers each port message a content script sends to the background twice (`064a048`, `test/extension-frame-no-connect-listener.test.js`).
 
 ---
 
