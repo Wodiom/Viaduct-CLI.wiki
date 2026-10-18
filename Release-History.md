@@ -8,6 +8,37 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
+## v1.17.0, 2026-10-17
+
+**Theme: a stress round over 23 demanding extensions, which made userscript and userstyle managers install and run, and fixed what broke the rest.** The round is recorded in [[Tested Extensions]].
+
+- Perform top-frame DNR redirects from the background (`4306790`). Safari accepts `redirect` rules and never applies them, and refuses alternation in a `regexFilter`, so `.user.css` and `.user.js` links opened as text in Stylus and Tampermonkey. See [[Safari Quirks]] D9.
+- Reach the emulated offscreen document over ports and the worker bus (`2bc90ba`). Violentmonkey's `GM_xmlhttpRequest` failed with "Offscreen document disconnected", then hung. C2a.
+- Report no service-worker controller when the source worker handles `fetch` (`807e7cd`). Every Stylus page waited on data only an `onfetch` handler could serve. C7a.
+- Load URLs built from `getURL("")` from Safari's host case (`66ebcd4`). Stylus's offscreen frame came up empty. B4a.
+- Don't make up a `documentId` for synthesized navigation events (`96573ff`). C14.
+- Keep the doctype first on a page with no `<head>` (`4b46652`). F6.
+- Report a pinned tab once, in its own window (`d7f2f01`, `b2ba5cc`). C12.
+- Only backfill `chrome.devtools` in a devtools context (`9692656`) and `chrome.webNavigation` for an extension that asks for it (`1b72267`). Web Scraper's side panel was blank and its scraper stored nothing. C13.
+- Keep waiting on a relayed reply the background is still working on (`3cce38c`). Web Scraper's scrape request gave up after 30 s. See [[Runtime Shim]].
+- Hoist `importScripts(chrome.runtime.getURL("x"))` from the extension root (`8f12407`) and the scripts a worker imports from a literal list (`8c9f649`). Wappalyzer's and Zotero Connector's backgrounds loaded no code. G1b, G1c.
+- Relay privileged calls from an extension frame inside a page (`423e994`). Vimium's HUD killed the tab. E19.
+- Run each content script once per injection (`11b831c`). Augmented Steam drew every widget 49 times. E20.
+- Wire page scripts staged through `setAttribute` (`5b8093d`). Language Reactor's page script was refused by YouTube's CSP.
+- Treat `setZoom(0)` as the default zoom (`e859795`). C15.
+- Let namespace methods run off their namespace (`d4b03ee`, `eb25582`, `6c5f0a6`). Hypothesis's `scripting.executeScript` resolved without running.
+- Backfill `chrome.webRequest`'s option enums (`ee8b963`) and pin the sanitized `webRequest` events on the namespace (`a78248e`). Privacy Badger's background died at startup.
+- Send `setIcon` one icon source (`15f5507`). C16.
+- Drop an empty `_execute_action` command (`c22f8b3`). A12.
+- Hide the shim's own ports from the extension's `onConnect` listeners (`e8d0b92`), answer `permissions` calls for names Safari doesn't implement (`d1226eb`), and land a DNR batch in one call when Safari refuses some of its rules (`16f1650`). AdGuard's engine start never finished. E18, C11, D2, D8.
+- Register none of the shim's `onConnect` listeners in a framed extension page (`064a048`). Surfingkeys' background got each port message twice. E18.
+- Find `ancestorOrigins` reads without a quadratic scan (`5664653`). Converting Floccus sat in that step for over half an hour.
+- Treat a missing `window.top` as not framed (`230dcff`), and log the error that stops the namespace backfills in a `--debug` build (`bee7d49`).
+
+Still blocked by Safari: Zotero Connector's translators (A11), Hypothesis's sidebar ([[Limitations and FAQ]] 9) and Floccus's bookmarks (10).
+
+---
+
 ## v1.16.0, 2026-09-26
 
 **Theme: a native-messaging host app runs only while Safari does, and can be quit and deleted.**

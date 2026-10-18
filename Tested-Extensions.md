@@ -10,7 +10,7 @@ None of this is a promise. A new version of the extension, or of Safari, can inv
 
 - [How to read a status](#how-to-read-a-status)
 - [Verified on the current build](#verified-on-the-current-build-18x)
-- [Stress round, October 2026](#stress-round-october-2026-1160-plus-the-fixes-named)
+- [Stress round, October 2026](#stress-round-october-2026-1170)
 - [Verified in the June corpus round](#verified-in-the-june-corpus-round-v140-era)
 - [Converted but not driven yet](#converted-but-not-driven-yet)
 - [Convert something else instead](#convert-something-else-instead)
@@ -60,9 +60,9 @@ Between them these cover most of the pipeline: manifest transform, shim injectio
 
 ---
 
-## Stress round, October 2026 (1.16.0 plus the fixes named)
+## Stress round, October 2026 (1.17.0)
 
-Twenty-three extensions picked because each leans hard on one subsystem, driven from a hidden Safari Technology Preview on macOS 27 through the `--debug` RPC bridge. The commits in the rows came out of this round and are on `main`, not yet in a release. Features behind a login were left alone, and so was anything that needs a real keystroke, a file dialog or Web Inspector. Extensions with no content script were driven through a test-only copy carrying an empty content script on `127.0.0.1`.
+Twenty-three extensions picked because each leans hard on one subsystem, driven from a hidden Safari Technology Preview on macOS 27 through the `--debug` RPC bridge. The commits in the rows came out of this round and shipped in 1.17.0. Features behind a login were left alone, and so was anything that needs a real keystroke, a file dialog or Web Inspector. Extensions with no content script were driven through a test-only copy carrying an empty content script on `127.0.0.1`.
 
 | Extension | Version | MV | Status | Exercised |
 |-----------|---------|----|--------|-----------|
