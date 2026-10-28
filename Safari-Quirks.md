@@ -554,6 +554,16 @@ Restarts make it worse rather than better. Safari rebuilds the background consta
 **Handling.** The wrapper sends one source: the `imageData` when it holds an image, otherwise the `path`.
 
 **Source.** `src/runtime/safari-compat-shim.js` (`oneIconSource`), `15f5507`; test `test/action-seticon-one-source.test.js`.
+
+### C17. `tabs.getCurrent` answers with the active tab where Chrome has none
+
+**Quirk.** Chrome resolves `tabs.getCurrent()` to the tab the calling document is in, and to `undefined` from a context that isn't in a tab: the background page, an action popup, a side panel. Safari falls back to the active tab of the focused window. Called from the background page or from the action popover, it returns whatever web page is in front.
+
+**Symptom.** A page that uses the answer to tell a docked panel from a window it opened itself treats the popover as a window. Claude in Chrome 1.0.102 does exactly this: with a tab in hand it looks for the session handover it stores when it opens its own chat window, finds none for the web page, and shows *"Claude isn't available on this page. To use Claude, click the Claude icon in your browser's toolbar or Extensions menu."* inside the popover that the toolbar icon just opened.
+
+**Handling.** In extension pages the shim keeps Safari's answer only when that tab is showing this document, comparing scheme, host (case-insensitively, see B4) and path, so a query the page added to its own URL still matches. A frame in the extension's own tab compares its top document. Anything else, including a tab Safari reports without a `url`, resolves `undefined`. An extension frame inside a web page is left alone, since the frame relay already answers with the sender's tab (E19).
+
+**Source.** `src/runtime/safari-compat-shim.js` (`wrapTabsGetCurrent`), `8c5dbf7`; test `test/tabs-get-current-non-tab.test.js`.
 ## D. DNR & networking
 
 See [[OAuth Bridge]] for the native-host proxy and [[Analyzer]]/[[Limitations and FAQ]] for the reporting.

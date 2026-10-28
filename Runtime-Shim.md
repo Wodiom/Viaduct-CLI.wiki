@@ -259,6 +259,10 @@ The `update{Session,Dynamic}Rules` wrapper keeps every `redirect` and `allow` ru
 
 `tabs.query` and populated `windows.*` results list a pinned tab once, under its own window, because Safari lists it in every window. See [[Safari Quirks]] C12.
 
+### No current tab outside a tab (`8c5dbf7`)
+
+`tabs.getCurrent` resolves `undefined` in the background page and the popover, where Safari would return the active web tab, and still returns the extension's own tab in a page opened in one. See [[Safari Quirks]] C17.
+
 ### Replies that take minutes (`3cce38c`)
 
 The storage relay between an extension page and the background used to give up after 30 s. When the background's listener returned `true` or a Promise, it now writes a pending record and refreshes it every 10 s, and the sender keeps waiting while that heartbeat is fresh. A receiver that disappears still times out. Live case: Web Scraper's `scrape` request resolves only when the scraper window closes.
