@@ -8,6 +8,13 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
+## Unreleased
+
+**Theme: builds on Xcode 27 get their project patches back, and a per-extension page script applies on its own.**
+
+- Patch the project Xcode 27's packager writes. The packager now emits `project.xcproj`, a JSON document, in place of `project.pbxproj`; every project patch looked for the plist only, so since Xcode 27.2 the appex shipped without outgoing network (the native proxy and the WebSocket tunnel failed on every host), the container app stayed sandboxed (native messaging could not launch a host), the version stayed `1.0`, and the Dock icon stayed the packager's white tile. Found on Claude in Chrome 1.0.104, whose every inference call answered 401 in the browser and whose proxy retry could not resolve `api.anthropic.com`. See [[Build and Install]].
+- Load a page script filed under the extension's Chrome id in `~/.viaduct/page-scripts/` without `--page-script`, so a fix one bundle needs survives re-conversion and updates. See [[CLI Reference]].
+
 ## v1.17.0, 2026-10-17
 
 **Theme: a stress round over 23 demanding extensions, which made userscript and userstyle managers install and run, and fixed what broke the rest.** The round is recorded in [[Tested Extensions]].
