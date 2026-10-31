@@ -8,7 +8,7 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
-## Unreleased
+## v1.18.0, 2026-10-31
 
 **Theme: builds on Xcode 27 get their project patches back, and a per-extension page script applies on its own.**
 
