@@ -1,3 +1,287 @@
 # CLI Reference
 
-This wiki moved to the Aqueduct repo, which holds the Safari engine it documents. This page is now at **[https://github.com/magicelk235/Aqueduct/wiki/CLI-Reference](https://github.com/magicelk235/Aqueduct/wiki/CLI-Reference)**.
+`viaduct` is the command-line interface that converts a Chrome extension into a Safari Web Extension. This page documents every flag, its default, the standalone modes, exit codes, and copy-paste recipes.
+
+It is installed with `npm install -g @wodiom/viaduct` and converts for Safari only. Firefox conversion moved to [lavaduct](https://github.com/magicelk235/Lavaduct) in 3.0; see [`--browser`](#browser).
+
+All flags on this page are parsed in [`src/cli.ts`](https://github.com/magicelk235/Viaduct-CLI/blob/main/src/cli.ts) via Node's `node:util` `parseArgs`. Where the `## Options` block in the [README](https://github.com/magicelk235/Viaduct-CLI/blob/main/README.md) and `cli.ts` disagree, this page follows `cli.ts` and calls out the discrepancy.
+
+## Synopsis
+
+```bash
+viaduct <input> [options]
+viaduct <in1> <in2> …              # batch: several inputs in one run
+viaduct <input> --analyze          # report only, no conversion
+viaduct --doctor                   # check local toolchain
+viaduct --list                     # list registered Safari Web Extensions
+viaduct --uninstall <AppName>      # remove a previously installed app
+viaduct --logs <name>              # dump a --debug build's persisted debug log
+```
+
+### What `<input>` accepts
+
+`<input>` is a positional argument. It may be any of:
+
+| Input | Notes |
+|-------|-------|
+| `.zip` archive | Extracted with macOS-native `ditto` (falls back to `unzip`). |
+| `.crx` (Chrome) | The CRX container is parsed (v2 and v3 headers) and the embedded ZIP is unpacked. The Chrome extension id is recovered from the CRX public key and injected as `manifest.key` (`34d4724`). |
+| `.xpi` (zip-based) | Treated as a ZIP. |
+| Unpacked extension directory | The folder holding `manifest.json` is passed through directly (no extraction; `xattr -cr` is *not* run on your source tree). |
+| Chrome Web Store URL | e.g. `https://chromewebstore.google.com/detail/<name>/<id>` (legacy `chrome.google.com/webstore/detail/…` also works). The 32-char extension id is pulled from the URL and the `.crx` is fetched from Google's `clients2` CRX endpoint. |
+| Direct `.crx` / `.zip` download URL | `http(s)` link to the package itself; downloaded and detected by magic bytes. |
+
+**Magic-byte detection.** Archive type is sniffed from the file's leading bytes (`Cr24` → CRX, `PK\x03\x04` → ZIP), *not* from the file extension, so a CRX renamed to `.zip`, or a zip-based `.xpi`, still converts. The suffix is only a fallback when the bytes are inconclusive. (Verified in `src/input/extract.ts` `sniffArchiveKind` / `extractExtension`, and `src/input/download.ts` `inferKind` for downloads.)
+
+For URLs, if the endpoint returns HTML (an error page or captcha) or an empty body, viaduct fails with an actionable message instead of writing a broken archive. Very large or policy-gated Web Store extensions that the on-demand CRX endpoint declines will report that explicitly, download the `.crx` manually and pass the local path.
+
+**Batch.** Passing more than one input converts each independently; one bad input does not abort the rest, and the run exits non-zero if any input failed (`33e9bce`). See [Batch mode and exit codes](#batch-mode) below.
+
+Security: extraction rejects archives containing symlinks and any entry that escapes the extraction directory (zip-slip guard) in `assertNoPathEscape`.
+
+## Options
+
+Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `false` unless noted.
+
+### Input / Output
+
+| Flag | Alias | Argument | Default | Description |
+|------|-------|----------|---------|-------------|
+| `--output` | `-o` | `<dir>` | `./<AppName>_Safari` | Output directory. Default is `<AppName>_Safari` under the current working directory (`src/convert.ts` `outputDir`). |
+| `--bundle-id` | | `<id>` | `com.viaduct.<app>` | Reverse-DNS bundle id for the host app. Default derived by `defaultBundleId` (`com.viaduct.<slug>`, leading digits stripped; an 8-hex SHA-1 suffix whenever the slug isn't a lossless copy of the name, i.e. the name has anything beyond `[A-Za-z][A-Za-z0-9]*`, so distinct names stay distinct). aqueduct, the name this converter shipped under from 1.18.1 to 1.18.3, kept the same prefix, so re-converting an extension still produces the id an earlier install used. Validated: letters/digits/hyphens, dot-separated, each segment starts with a letter, 2+ segments, invalid ids exit `2`. |
+| `--app-name` | | `<name>` | extension's name | Host app name. Sanitized (`deriveAppName`) to letters/digits/`-`/`_`. |
+| `--min-safari` | | `<ver>` | `15.4` | Safari `strict_min_version`. Use `18.4` for `world:MAIN` content scripts. Validated as 1 to 3 dot-separated integers (e.g. `15.4`); invalid exits `2`. Default is `DEFAULT_MIN_SAFARI_VERSION` in `src/manifest/manifest.ts`. |
+| `--platforms` | | `all` \| `macos` \| `ios` | `macos` | Target platform(s). Anything else exits `2`. `ios` together with `--install` or `--ipa` builds the iOS app for a physical device (see [Signing & Install](#signing--install)); `all` still builds and installs the macOS app only. |
+| `--browser` | | `safari` | none | Accepted so viaduct 2 command lines keep working, and ignored: viaduct converts for Safari only. Any other value exits `2` before anything else runs (see [below](#browser)).
+
+<a id="browser"></a>
+> **`--browser`.** viaduct 2.x routed `--browser firefox` to a separate Firefox converter. Since 3.0, `--browser safari` (or `--browser=safari`) is accepted and changes nothing. `--browser firefox` prints, on stderr, `✗ viaduct converts for Safari only. Firefox conversion moved to lavaduct: npm install -g @wodiom/lavaduct` and exits `2`; any other value prints `✗ Invalid --browser "<value>". viaduct converts for Safari only.` and exits `2`. The check runs right after argument parsing, ahead of the config file and the standalone modes, so `--browser firefox --version` exits `2` too. `browser` is not a config-file key; one in `viaduct.config.json` is ignored with a warning like any unknown key.
+
+### Build modes
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--ci` | | off | Clean-copy resources into the generated project instead of symlinking them. Use for CI / TestFlight. Default (off) **symlinks** resources so you can live-edit extension files and reload in Safari (`src/convert.ts`: `copyResources: values.ci`). |
+| `--temp-load` | | off | Stage the extension only, no Xcode project, no build. Produces a folder + instructions for Safari 18's **Develop → Add Temporary Extension…** (`src/build/tempload.ts`). Cannot be combined with `--install` (exits `2`). |
+| `--zip` | | off | Also emit a distributable `.zip` of the staged extension (`<AppName>_SafariExtension.zip` in the output dir). |
+| `--clean` | | off | Wipe the output directory before staging, dropping stale leftovers (`a40114e`). |
+| `--no-build` | | off (builds) | Generate the `.xcodeproj` but do **not** run `xcodebuild`. Cannot be combined with `--install` (exits `2`). |
+| `--open-xcode` | | off | Open the generated `.xcodeproj` in Xcode when done (`a40114e`). |
+
+### Signing & Install
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--install` | | off | Install the built app to the install dir and register it with Safari. Requires a build (rejects `--no-build` / `--temp-load`, exits `2`). Plain `--install` with no `--team` triggers Xcode team auto-detection (see `--team`). With `--platforms ios` it builds the iOS app for a physical device, team-signs it, and installs it on a paired iPhone or iPad with `xcrun devicectl device install app` (`src/build/ios-device.ts`); the device comes from `--device` or is picked automatically, before anything is built. `--install-dir`, `--no-safari-restart` and `--background-launch` only apply to the macOS install. With `--platforms all` it installs the macOS app, as before. See [[Build and Install]]. |
+| `--uninstall` | `<name>` |, | Standalone mode, remove the installed `<name>.app` and unregister it. Honors `--install-dir`. See [Standalone modes](#standalone-modes). |
+| `--install-dir` | `<dir>` | `~/Applications` | Install / uninstall target directory (`src/build/installer.ts`; `~` is expanded). |
+| `--team` | `<id>` | ad-hoc / auto with `--install` | Sign with a 10-char Apple Developer Team ID → real signing, so the extension **persists across Safari quits** (no unsigned toggle). `--team auto` (or plain `--install`) auto-detects the team via `detectXcodeTeam`: Xcode's cached team list (both keys, both preference domains) or the codesigning identity in the keychain, with the provisioning profiles on disk choosing between them (newest first). A team id that appears *only* in a profile is ignored, because a profile can name a team this Mac has no account for and every build then dies on `error: No Account for Team` (issue #15). When a team does reach `xcodebuild` the result is **checked against the artifact** — `codesign -dvv` on the built `.appex` (`verifySigning`, `src/build/verify.ts`) — and a bundle that came out ad-hoc anyway **exits non-zero**, not behind `--verify`, on the same footing as an install that didn't land. When no team is found at all, the run warns up front and the announced ad-hoc fallback is a **warning, not a failure** (issue #14); an **auto-detected** team that then fails the build for a signing reason is retried ad-hoc the same way, while a team you named with `--team <id>` fails the run instead of being silently downgraded. Omit `--team` entirely for ad-hoc signing, which is left unchecked. Free personal teams expire in ~7 days, re-run to re-sign. Validated: exactly 10 uppercase alphanumerics or the literal `auto` (else exit `2`). (`a40114e`) An iOS device build (`--platforms ios` with `--install`, or `--ipa` without `--unsigned`) needs a team, because an iPhone or iPad won't install an ad-hoc app: when detection finds none the run exits `1` before converting anything, telling you to sign in to Xcode → Settings → Accounts, and a team that fails to sign fails the build with no ad-hoc retry. There is no flag for picking a keychain identity by name or SHA-1: the build uses Xcode's automatic signing with `-allowProvisioningUpdates`, and naming one identity would mean manual signing with a hand-picked profile. |
+| `--verify` | | off | After `--install`, check that Safari registered the extension and that it is enabled (`src/build/verify.ts`). Requires `--install` (exits `2` otherwise). A registered-but-disabled or unregistered result makes the run exit non-zero; "enabled unknown" is best-effort and not a failure (`33e9bce`). Signing is **not** part of this flag — it is checked on every run that asks for a team (see `--team`). With `--platforms ios` it asks the device instead (`devicectl device info apps --bundle-id`), fails the run if the app isn't there, and then prints the step left to do on the device: Settings → Apps → Safari → Extensions → enable the extension. |
+| `--no-safari-restart` | | off (restarts) | With `--install`, do **not** quit/relaunch Safari and do not set the "Allow Unsigned Extensions" toggle. |
+| `--background-launch` | | off (opens visibly) | With `--install`, launch the host app with `open -g -j` (hidden, no activation). The launch still makes PlugInKit register the appex, but no window opens over whatever is on screen. Built for the Viaduct app, which finishes its converting animation and then opens the host app itself. |
+| `--device` | `<name\|UDID>` | the only usable device | With `--platforms ios`: the iPhone or iPad to install on. Matches the device's name in any case, its UDID, or its CoreDevice identifier, exactly (no partial names). Without it, the run picks the one paired device that is reachable (USB or Wi-Fi) and unlocked; none, or more than one, stops the run with exit `1` on a single `✗` line listing every paired device and what is wrong with it (not reachable, locked). A named device that is locked or out of reach fails the same way. With `--ipa`, builds for that device so Xcode can register it with the team. Needs `--install` or `--ipa` (exit `2` otherwise). `--doctor` lists the names and UDIDs. Not persistable in a config file. |
+| `--ipa` | `<file.ipa>` | none | With `--platforms ios`: write a development-signed `.ipa` (a zip of `Payload/<App>.app`) instead of installing. Its own flag rather than `-o ….ipa`, because `-o` names the directory that holds the Xcode project, the staged extension and the report, and config files persist it. Must end in `.ipa`; rejects `--install`, `--no-build`, `--temp-load` and batch runs (exit `2`). Not persistable. |
+| `--unsigned` | | off | With `--ipa`: build with code signing off (`CODE_SIGNING_ALLOWED=NO`), for an `.ipa` you sign with your own tooling. No device installs it as it is, so it is never the default and needs this flag. Rejects `--team` and `--device` (exit `2`); a `team` from a config file is dropped with a warning instead. Not persistable. |
+
+> **README discrepancy:** the README shows `--team [<id>]` (bracketed optional argument). In `cli.ts`, `team` is `{ type: "string" }`, the value is **not** optional at the parser level: `--team` must be followed by a value (`auto` or a team id). "Plain `--install` auto-detects" is achieved by *omitting* `--team`, not by a bare `--team`. The README also says auto-detection reads the team from "a provisioning profile". `detectXcodeTeam` never takes a team from a profile alone: only Xcode's accounts and the keychain's signing certificates nominate a team, and the profiles only pick between those.
+
+### Conversion toggles
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--no-shim` | | off (shim on) | Do **not** generate/inject the compatibility shim (`src/convert.ts`: `generateShim: !values["no-shim"]`). See [[Runtime Shim]]. |
+| `--no-oauth-bridge` | | off (bridge on) | Do **not** wire the Safari OAuth / `externally_connectable` bridge (`src/runtime/oauth-bridge.ts`). |
+| `--keep-module` | | off (strips it) | Keep `background.type: "module"` instead of stripping it. Also affects `--analyze` (the preview honors this, so the previewed manifest matches an actual convert). |
+| `--panel-query` | `<q>` | derived from the bundle | Override for the query the side-panel page gets when Safari opens it as a popover. Without the flag, `derivePanelWindowQuery` (`src/runtime/shim.ts`) reads the bundle for the extension's own standalone-window form of that page, `windows.create({url: "<panel>?mode=window&sessionId=${id}"})`, and keeps the literal head's complete `key=value` pairs (`mode=window`); the literal nearest the call is the one that counts, a permission popup whose head ends in a dynamic value contributes nothing, and a bundle whose window forms disagree yields nothing, majority or not, since a wrong query can break a panel and no query is the status quo. The page is matched the way the shim's panel-doc block matches it: the declared `side_panel` path, else a `sidepanel` file name. The result is baked into the shim (`ShimConfig.panelQuery`) and written into the panel document's URL at boot with `history.replaceState`, synchronously, ahead of the `?tabId=` write; only a bare URL gets it (a page the extension opened with any query of its own, its window mode with a session id or a permission-only popup, stays untouched), and a plain action popup is never touched. The rationale: Chrome docks a side panel and opens it bare; Safari shows it as a popover, which is a standalone window, so the form the extension built for a window is the one that matches. Live: Claude in Chrome 1.0.94 with no flags opens its classic panel this way instead of an embed of claude.ai Safari cannot frame ([[Safari Quirks]] E11, [[Tested Extensions]]). `--panel-query ""` opens the page bare. See [[Runtime Shim]]. |
+| `--page-script` | `<file>` | none | Copies `<file>` into the bundle as `viaduct-page-script.js` and loads it in every HTML page the extension ships (popup, side panel, options, offscreen), right after the shim and before the page's own scripts. Not the generated background page, not content scripts. A missing file stops the conversion. It is for a fix only one extension needs, which does not belong in the shim. Without the flag, viaduct looks for `~/.viaduct/page-scripts/<chrome-id>.js` (the id Chrome derives from the manifest `key`, so it is stable across versions of one bundle; `VIADUCT_PAGE_SCRIPTS` moves the directory) and loads that, so the fix applies on every conversion of that extension; the flag still wins when both exist. Example: [[Tested Extensions]] has the Claude in Chrome script, filed as `fcoeoabgfenejglbffodgkkbkcdhcgfn.js`. |
+| `--debug` | | off | Emit the shim with debug tracing enabled: `shimSource({ debug: true })` flips the compiled-in `__C2S_DEBUG__` gate to `true` and splices the persistent ring-buffer logger (`src/runtime/debug-ring.js`) into the staged shim. Every gated trace then also lands in `storage.local` under `__viaduct_debug_log__` (last 2000 entries, writes batched ~1 s), tagged with a timestamp and a `background`/`content`/`page` context label. The ring also tees `console.error`/`console.warn`. A `--debug` build additionally carries the token-gated RPC bridge (`src/runtime/debug-rpc.js`) that lets a page drive the extension headlessly; its token is written next to the report as `debug-rpc.token`. Read the log with `--logs` or the console one-liner in [[Testing and Debugging]]. A default conversion carries **no** ring-buffer write path and no bridge at all. Rejects `--no-shim` (exits `2`). Dev builds only. |
+| `--force` | | off | Convert despite blocking errors. Without it, a blocking issue count `> 0` aborts with a non-zero exit (`src/convert.ts`). |
+| `--strict` | | off | Treat warnings as blocking too (CI gate). Changes `countBlocking` to also count `warning`-severity issues (`src/analyze/report.ts` `countBlocking`). With `--analyze`, exits `1` if any warning/error remains. |
+
+### Analysis
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--analyze` | | off | Analyze and report only, no conversion. Prints issues **and** previews the exact manifest rewrites the converter would apply (side-effect-free `transformManifest`). |
+| `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`** (else exit `2`). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. |
+| `--report` | `<file>` |, | With `--analyze`, also write the report to `<file>`, JSON if `--json`, else Markdown. **Only valid with `--analyze`** (else exit `2`). |
+
+### Diagnostics
+
+| Flag | Alias | Default | Description |
+|------|-------|---------|-------------|
+| `--doctor` | |, | Standalone mode, verify local toolchain (`xcrun`, `safari-web-extension-packager`, `xcodebuild`, `plutil`, `pluginkit`, `ditto`, `osascript`, `lsregister`), then check for `devicectl` and list the paired iPhones and iPads (name, model, OS, UDID, and whether each is reachable and unlocked). See [Standalone modes](#standalone-modes). |
+| `--logs` | `<name>` |, | Standalone mode, dump the persisted `__viaduct_debug_log__` ring buffer of an installed `--debug` build. `<name>` matches the app name or bundle id (case/punctuation-insensitive) against Safari's on-disk extension storage at `~/Library/Containers/com.apple.Safari/Data/Library/WebKit/WebExtensions/Default/<bundle-id>.Extension (<team>)/LocalStorage.db` and the same layout in Safari Technology Preview's container (`com.apple.SafariTechnologyPreview`), preferring whichever store was written most recently; the WAL trio is snapshotted to a scratch dir and queried read-only, so Safari can stay open. See [Standalone modes](#standalone-modes). |
+| `--quiet` | `-q` | off | Suppress progress messages. Warnings and errors still print. Ignored when `-v` is also present (`setQuiet(quiet && !verbose)`). |
+| `--verbose` | `-v` | off | Verbose output. |
+
+### Meta
+
+| Flag | Alias | Default | Description |
+|------|-------|---------|-------------|
+| `--config` | | `./viaduct.config.json` if present | Load defaults from a JSON file keyed by long-flag name. CLI flags override config; explicit path that doesn't exist, or a file that isn't valid JSON, exits `2`. See [Config file](#config-file). (`33e9bce`) |
+| `--list` | |, | Standalone mode, list Safari Web Extensions registered with this user (via `pluginkit`). (`33e9bce`) |
+| `--help` | `-h` |, | Print help and exit `0`. |
+| `--version` | |, | Print the bare version number (e.g. `3.0.0`) and exit `0`. It is the `package.json` version, the same one a conversion prints on its first progress line (`viaduct 3.0.0`). |
+
+## Standalone modes
+
+These modes run before the conversion path and do not take an input archive the usual way. They are checked in `main()` in this order: `--version`, `--help`, `--doctor`, `--list`, `--uninstall`, `--logs`. The first one present wins.
+
+| Mode | What it does | Exit behavior |
+|------|--------------|---------------|
+| `--version` | Prints the package version (or `unknown` if unreadable). | Always `0`. |
+| `--help` / `-h` | Prints the full usage/help text. | Always `0`. |
+| `--doctor` | Runs the toolchain checks listed under [Diagnostics](#diagnostics); prints `ok`/`fail` per tool with an install hint. Then reports `devicectl` and the paired iPhones and iPads; a missing `devicectl` (Xcode before 15) or an unreadable device list is a warning, since only an iOS device install needs them. | `0` if **all** toolchain checks pass, `1` if any fail. The iOS lines never change the exit code. |
+| `--list` | Lists registered Safari Web Extensions (bundle id + path); prints a friendly note if none. | Always `0`. |
+| `--uninstall <name>` | Removes `<name>.app` from the install dir and unregisters it from Safari (`uninstallFromSafari`). Honors `--install-dir`. An empty name exits `1`. | `0` on success, `1` on failure. |
+| `--logs <name>` | Prints one line per persisted debug-log entry (`ISO time [context] message`) for the installed extension matching `<name>` (`src/runtime/debug-logs.ts`). An empty name, no match, an ambiguous match, or an extension without a recorded log exits `1` with the reason (the last one names `--debug` as the fix). | `0` on success, `1` on failure. |
+
+<a id="config-file"></a>
+### Config file (`--config`)
+
+viaduct reads defaults from `./viaduct.config.json` automatically if present, or from an explicit `--config <file>` (`33e9bce`). The file is JSON keyed by long-flag name and reads exactly like the CLI:
+
+```json
+{
+  "bundle-id": "com.example.myext",
+  "min-safari": "18.4",
+  "team": "auto",
+  "ci": true
+}
+```
+
+- **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
+- **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
+- Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
+- **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.
+
+<a id="batch-mode"></a>
+### Batch mode
+
+Passing multiple positionals converts each independently (`33e9bce`). Single-file / single-extension flags are rejected for batch and exit `2`:
+
+- `--output` (one directory can't hold several extensions, omit it; each gets its default `./<App>_Safari`)
+- `--report` (names a single file)
+- `--json` (emits one object per extension → not parseable as one stream; run one at a time)
+- `--app-name` / `--bundle-id` (apply to one extension)
+- `--ipa` (names a single file)
+
+One failing input does not abort the batch; the run exits `1` if any input failed, `0` if all succeeded. Ctrl-C mid-download is routed through cleanup so scratch dirs don't leak.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success. Conversion completed / analysis found nothing blocking / standalone mode succeeded. |
+| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
+| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json`/`--report` without `--analyze`, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
+| `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. |
+
+### How `--strict` / `--force` affect exit
+
+The blocking count comes from `countBlocking(issues, strict)`, issues with `severity === "error"`, plus `warning`-severity issues when `--strict`, **excluding** anything already `autoFixed`.
+
+- **Convert path** (`src/convert.ts`): if blocking `> 0` and **not** `--force`, it prints `"<n> blocking … Re-run with --force to convert anyway."` and the run exits `1`. `--force` proceeds regardless. `--strict` widens what counts as blocking.
+- **Analyze path** (`--analyze`): returns `1` when the blocking count is `> 0`, else `0`. Because auto-fixed issues are excluded, `--analyze` and a real convert agree on the verdict. With `--strict`, `--analyze` exits `1` if **any** warning or error is present. The analyze exit code was fixed in `146b6ca` (and `process.exitCode` is set rather than calling `process.exit()` so a piped `--json` payload isn't truncated).
+
+## Common recipes
+
+Convert directly from a Chrome Web Store URL (the `.crx` is fetched automatically):
+
+```bash
+viaduct "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
+```
+
+Analyze only, report issues and preview the manifest rewrites, no conversion:
+
+```bash
+viaduct ./my-extension.zip --analyze
+```
+
+Machine-readable analysis for CI (pipe to `jq`):
+
+```bash
+viaduct ./my-extension.zip --analyze --json | jq '.convertible'
+```
+
+Strict CI gate, fail the analysis if there is any warning or error:
+
+```bash
+viaduct ./my-extension.zip --analyze --strict
+```
+
+Stage for Safari 18 "Add Temporary Extension…" (no Xcode, no build):
+
+```bash
+viaduct ./my-extension.crx --temp-load
+# then in Safari: Develop → Add Temporary Extension… → pick the staged folder
+```
+
+Generate the Xcode project but skip `xcodebuild` (open it yourself):
+
+```bash
+viaduct ./my-extension.zip --no-build --open-xcode
+```
+
+CI / TestFlight-safe build (clean-copy resources instead of symlinking):
+
+```bash
+viaduct ./my-extension.zip --ci
+```
+
+Build, sign with an auto-detected Apple team, and install to Safari (persists across restarts):
+
+```bash
+viaduct ./my-extension.zip --install --team auto
+# (plain --install also auto-detects the team; use an explicit ID to pin it: --team A1B2C3D4E5)
+```
+
+Verify the install actually registered and is enabled:
+
+```bash
+viaduct ./my-extension.zip --install --team auto --verify
+```
+
+Batch-convert several extensions in one run:
+
+```bash
+viaduct ext-a.zip ext-b.crx ./ext-c-unpacked
+```
+
+Build for a paired iPhone or iPad, sign with the detected team, install, and confirm the app landed:
+
+```bash
+viaduct ./my-extension.zip --platforms ios --install --verify
+viaduct ./my-extension.zip --platforms ios --install --device "My iPhone"   # several paired devices
+```
+
+Write a signed `.ipa`, or an unsigned one to sign yourself:
+
+```bash
+viaduct ./my-extension.zip --platforms ios --ipa ~/Desktop/MyExtension.ipa
+viaduct ./my-extension.zip --platforms ios --ipa MyExtension.ipa --unsigned
+```
+
+Uninstall a previously installed app:
+
+```bash
+viaduct --uninstall "My Extension"
+# add --install-dir if you installed somewhere other than ~/Applications
+```
+
+Check your local toolchain and list what's registered:
+
+```bash
+viaduct --doctor
+viaduct --list
+```
+
+## See also
+
+- [[Conversion Pipeline]], how an input becomes a staged/built Safari extension.
+- [[Analyzer]], the issue checks behind `--analyze` and the blocking-vs-warning model.
+- [[Build and Install]], Xcode project generation, signing, and Safari registration (`--install`, `--team`, `--verify`).
+- [[Runtime Shim]], the compatibility shim injected unless `--no-shim`.
+- [[Limitations and FAQ]], Safari-specific constraints (e.g. the 4-shortcut `commands` cap `d3fcb9a`, stripped permission tokens `774d0a8`).
