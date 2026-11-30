@@ -215,6 +215,30 @@ After `verifyBuiltBundleId`, which already handles the flat iOS bundle layout, t
 
 `--verify` runs `devicectl device info apps --device <udid> --bundle-id <id>` and fails the run unless the app is listed. What is left happens on the device: Settings → Apps → Safari → Extensions, turn the extension on, and set its website access to Allow when it has content scripts, since Safari on iOS also defaults to Ask.
 
+### Developer Mode
+
+`parseDeviceList()` also reads Developer Mode, from `state.developerModeStatus` (a one-key dictionary, `{"enabled": {…}}`) or the deprecated `deviceProperties.developerModeStatus` string. An `--install` onto a device that reports it off stops before the build with exit `1`: devicectl installs a team-signed app without Developer Mode, but the app never opens. A device that doesn't report it is tried as before.
+
+### Install result file
+
+`--result <file>` is written once, by `report()` in `main()`, on every path an iOS install can end: the device listing failed, no usable device, Developer Mode off, the conversion threw, the build failed, the install failed, `--verify` didn't find the app, a signal, or success. It is there for Viaduct for macOS, which keeps installs on a phone current and needs to know what happened without reading the log.
+
+On success, `readProvision()` (`src/build/provision.ts`) decodes the built app's `embedded.mobileprovision` with `security cms -D` and reads `CreationDate`, `ExpirationDate` and `TeamIdentifier.0` with `plutil -extract` (the certificate data in the profile won't convert to JSON). A profile valid for 30 days or more is a paid team's, anything shorter a free team's, the same line the app draws. `version` is the manifest's `version`, not the bundle version, which is a build stamp.
+
+On failure, `classifyIosError()` (`src/build/ios-result.ts`) turns what stopped the run into an `errorKind`. Before the build it goes by the device's state; after, by the text xcodebuild or devicectl printed:
+
+| errorKind | When | What the app does |
+|---|---|---|
+| `unreachable` | device not paired or not reachable, or devicectl lost the connection or timed out | retries quietly |
+| `locked` | device locked, including devicectl's "developer disk image could not be mounted" | retries quietly |
+| `developerModeOff` | Developer Mode off, or devicectl says so | tells the user |
+| `appLimit` | a free team's 3 apps per device, or its 10 new App IDs a week | tells the user |
+| `signing` | `SIGNING_FAILURE` in the build output, or a dangling `.mobileprovision` input path | tells the user |
+| `build` | any other xcodebuild failure | tells the user |
+| `other` | anything else, including a device listing that failed | tells the user |
+
+`buildIosApp()` returns `{ failure }` with `xcodebuildDiagnostics()` on a failed build, and the conversion carries it, or devicectl's install error, on `ConvertResult.iosFailure`. The result's `error` is the first line of that text.
+
 ### .ipa export
 
 `--ipa <file.ipa>` builds for `generic/platform=iOS` (or for `--device`, to register it) and `packageIpa()` moves the app into a `Payload/` directory inside DerivedData and zips it with `ditto -c -k --norsrc --noextattr --noacl --keepParent`. Those flags keep Finder info, quarantine and ACLs out of the archive, so it unpacks into a bundle `codesign --verify --deep --strict` accepts. A signed `.ipa` carries the development profile and installs on the devices that profile lists, from Finder or Apple Configurator. `--unsigned` builds with `CODE_SIGNING_ALLOWED=NO`, so the app has no signature and no embedded profile; it is for tools that sign it themselves, and no device installs it as it is. `--ipa` is a separate flag rather than an `-o` ending in `.ipa` because `-o` is the directory holding the project, the staged extension and the report.
