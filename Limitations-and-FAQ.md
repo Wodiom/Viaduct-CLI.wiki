@@ -2,13 +2,13 @@
 
 An honest catalog of what conversion **cannot** fix. Almost everything on this page is a Safari / WebKit / Apple platform constraint, not a viaduct bug. viaduct's job is to document these clearly, stub what it can so the extension still loads, and point you at the real remediation, so you don't file a bug for something no shim can change.
 
-If something here bites you, please **don't** open a conversion bug. Read the remediation, and if you still think it's wrong, use the [issue taxonomy](#issue-taxonomy--which-template-to-file) at the bottom to pick the right template.
+If something here bites you, please **don't** open a conversion bug. Read the remediation, and if you still think it's wrong, use the [issue taxonomy](#issue-taxonomy-which-template-to-file) at the bottom to pick the right template.
 
 ---
 
 ## Contents
 
-- [Limitations, what conversion can't fix](#limitations--what-conversion-cant-fix)
+- [Limitations, what conversion can't fix](#limitations-what-conversion-cant-fix)
   - [Blocking `webRequest` can't block in Safari](#1-blocking-webrequest-cant-block-in-safari)
   - [`chrome.identity` / hardcoded OAuth redirect can't complete login](#2-chromeidentity--hardcoded-oauth-redirect-cant-complete-login)
   - [A site's `frame-ancestors` allowlist cannot name a Safari extension](#2b-a-sites-frame-ancestors-allowlist-cannot-name-a-safari-extension)
@@ -22,7 +22,7 @@ If something here bites you, please **don't** open a conversion bug. Read the re
   - [No bookmarks API](#10-no-bookmarks-api)
 - [Requirements](#requirements)
 - [FAQ](#faq)
-- [Issue taxonomy, which template to file](#issue-taxonomy--which-template-to-file)
+- [Issue taxonomy, which template to file](#issue-taxonomy-which-template-to-file)
 
 ---
 
