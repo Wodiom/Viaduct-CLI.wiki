@@ -207,7 +207,7 @@ For an install the build first targets the device itself, `-destination id=<udid
 
 There is no option for choosing a keychain identity by name or SHA-1. Automatic signing picks the identity, and naming one would mean manual signing with a hand-picked profile, which `-allowProvisioningUpdates` no longer maintains.
 
-A free personal team's profile expires after about 7 days, after which the app stops launching. The run prints the same re-run reminder as the macOS path after every install and every signed `.ipa`.
+A free personal team's profile expires after about 7 days, after which the app stops launching. After a device install the run reads the built app's profile and prints the re-run reminder only when it isn't a paid team's (or can't be read); every signed `.ipa` gets the reminder.
 
 ### Installing and verifying
 
