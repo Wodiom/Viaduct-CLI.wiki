@@ -216,7 +216,7 @@ Something on your Mac is removing the old app from macOS's app registry while vi
 
 ## Issue taxonomy, which template to file
 
-The three issue templates on [Viaduct-CLI](https://github.com/magicelk235/Viaduct-CLI/issues/new/choose), where viaduct bugs are filed, encode a real failure taxonomy. **Pick the one that matches your symptom**: filing under the wrong one slows triage, and many "bugs" are the platform limits above.
+The three issue templates on [Viaduct-CLI](https://github.com/Wodiom/Viaduct-CLI/issues/new/choose), where viaduct bugs are filed, encode a real failure taxonomy. **Pick the one that matches your symptom**: filing under the wrong one slows triage, and many "bugs" are the platform limits above.
 
 | Your situation | Template | What to include |
 |---|---|---|

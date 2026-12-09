@@ -50,7 +50,7 @@ The endpoint gates on `prodversion`: if the extension's `minimum_chrome_version`
 1. `CRX_PRODVERSION`, default `"138.0"`, overridable with the `VIADUCT_CRX_PRODVERSION` env var.
 2. `CRX_PRODVERSION_MAX` (`"9999.0"`), a version no extension can gate past.
 
-`downloadFromStore()` walks the list and stops at the first non-empty body, so the second request only happens for an extension the first claim was too old for. Measured against the live endpoint for Enhancer for YouTube (`ponfpcnoihfmfllpaingbgckeeldkhle`): `prodversion=120.0.0.0` returns 204 and 0 bytes, `130.0` and up return 200 and 498,490 bytes. This is [issue #16](https://github.com/magicelk235/Viaduct-CLI/issues/16), which surfaced through the Viaduct app's own Swift downloader, still pinned at `120.0.0.0`, and the same retry now lives there in `ChromeStore.downloadCRX`.
+`downloadFromStore()` walks the list and stops at the first non-empty body, so the second request only happens for an extension the first claim was too old for. Measured against the live endpoint for Enhancer for YouTube (`ponfpcnoihfmfllpaingbgckeeldkhle`): `prodversion=120.0.0.0` returns 204 and 0 bytes, `130.0` and up return 200 and 498,490 bytes. This is [issue #16](https://github.com/Wodiom/Viaduct-CLI/issues/16), which surfaced through the Viaduct app's own Swift downloader, still pinned at `120.0.0.0`, and the same retry now lives there in `ChromeStore.downloadCRX`.
 
 ### Error handling (a hardened fetcher, not a bare `fetch`)
 

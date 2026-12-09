@@ -2,9 +2,9 @@
 
 `viaduct` is the command-line interface that converts a Chrome extension into a Safari Web Extension. This page documents every flag, its default, the standalone modes, exit codes, and copy-paste recipes.
 
-It is installed with `npm install -g @wodiom/viaduct` and converts for Safari only. Firefox conversion moved to [lavaduct](https://github.com/magicelk235/Lavaduct) in 3.0; see [`--browser`](#browser).
+It is installed with `npm install -g @wodiom/viaduct` and converts for Safari only. Firefox conversion moved to [lavaduct](https://github.com/Wodiom/Lavaduct) in 3.0; see [`--browser`](#browser).
 
-All flags on this page are parsed in [`src/cli.ts`](https://github.com/magicelk235/Viaduct-CLI/blob/main/src/cli.ts) via Node's `node:util` `parseArgs`. Where the `## Options` block in the [README](https://github.com/magicelk235/Viaduct-CLI/blob/main/README.md) and `cli.ts` disagree, this page follows `cli.ts` and calls out the discrepancy.
+All flags on this page are parsed in [`src/cli.ts`](https://github.com/Wodiom/Viaduct-CLI/blob/main/src/cli.ts) via Node's `node:util` `parseArgs`. Where the `## Options` block in the [README](https://github.com/Wodiom/Viaduct-CLI/blob/main/README.md) and `cli.ts` disagree, this page follows `cli.ts` and calls out the discrepancy.
 
 ## Synopsis
 
