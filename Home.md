@@ -9,7 +9,7 @@ viaduct <input> [options]
 
 - **Package:** [`@wodiom/viaduct`](https://www.npmjs.com/package/@wodiom/viaduct) (current version on npm; see [[Release History]]) · **License:** PolyForm Shield 1.0.0
 - **Platform:** macOS only (needs a full Xcode install) · **Runtime:** Node.js 18+
-- **Repo:** [magicelk235/Viaduct-CLI](https://github.com/Wodiom/Viaduct-CLI), where the source lives and bugs get filed.
+- **Repo:** [Wodiom/Viaduct-CLI](https://github.com/Wodiom/Viaduct-CLI), where the source lives and bugs get filed.
 - **Safari only.** Firefox conversion is a separate tool, [lavaduct](https://github.com/Wodiom/Lavaduct) (`npm install -g @wodiom/lavaduct`), and the [Lavaduct app](https://wodiom.com/lavaduct) runs it without a terminal.
 - **History:** releases up to and including 1.18.0 shipped as [`@magicelk235/viaduct`](https://www.npmjs.com/package/@magicelk235/viaduct). From 1.18.1 to 1.18.3 the converter shipped as `@magicelk235/aqueduct` (`a07965f`) while `@magicelk235/viaduct` 2.x routed Safari conversions to it. Viaduct 3.0 brings the converter back under its own name as `@wodiom/viaduct`.
 

@@ -28,7 +28,7 @@ Two things follow from that definition:
 
 CI runs the same two commands. The *Conversion regression* workflow (`.github/workflows/conversion-regression.yml`) runs on every push to `main` and every pull request: its *Build, typecheck, test* job runs `npm run typecheck` then `npm test`, and its *Corpus analyze* job builds and runs `--analyze --json` over two synthesized extensions, one MV2 and one MV3, failing if either stops being convertible or reports a blocking issue. *Publish to npm* (`.github/workflows/publish.yml`) runs `npm test` again before it publishes a release.
 
-*Publish to npm* authenticates through npm's trusted publishing (OIDC, `id-token: write`) rather than a stored token, so the package's settings on npmjs.com list a trusted publisher: GitHub Actions, `magicelk235/Viaduct-CLI`, workflow `publish.yml`. npm only lets a trusted publisher be added to a package that already exists, so the first `@wodiom/viaduct` version, 3.0.0, is published by hand and the publisher is added after that. Every later release goes through the workflow.
+*Publish to npm* authenticates through npm's trusted publishing (OIDC, `id-token: write`) rather than a stored token, so the package's settings on npmjs.com list a trusted publisher: GitHub Actions, `Wodiom/Viaduct-CLI`, workflow `publish.yml`. npm only lets a trusted publisher be added to a package that already exists, so the first `@wodiom/viaduct` version, 3.0.0, is published by hand and the publisher is added after that. Every later release goes through the workflow.
 
 ---
 
