@@ -1,6 +1,6 @@
 # Viaduct
 
-**Viaduct** is a macOS command-line tool that converts a Google Chrome extension into a **Safari Web Extension** ready for local development, ad-hoc testing, or an Xcode/TestFlight build. It extracts the extension, rewrites the manifest for Safari, injects a runtime compatibility shim for unsupported `chrome.*` APIs, and drives Apple's `safari-web-extension-packager` + `xcodebuild` to produce a signed app. [Viaduct.app](https://magicelklabs.com/viaduct/), the Mac app, runs the same command.
+**Viaduct** is a macOS command-line tool that converts a Google Chrome extension into a **Safari Web Extension** ready for local development, ad-hoc testing, or an Xcode/TestFlight build. It extracts the extension, rewrites the manifest for Safari, injects a runtime compatibility shim for unsupported `chrome.*` APIs, and drives Apple's `safari-web-extension-packager` + `xcodebuild` to produce a signed app. [Viaduct.app](https://wodiom.com/viaduct/), the Mac app, runs the same command.
 
 ```
 npm install -g @wodiom/viaduct
