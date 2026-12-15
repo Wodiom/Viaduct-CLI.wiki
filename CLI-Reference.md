@@ -16,6 +16,7 @@ viaduct --doctor                   # check local toolchain
 viaduct --list                     # list registered Safari Web Extensions
 viaduct --uninstall <AppName>      # remove a previously installed app
 viaduct --logs <name>              # dump a --debug build's persisted debug log
+viaduct <input> --export <method>  # release archive + export for distribution
 ```
 
 ### What `<input>` accepts
@@ -61,7 +62,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 
 | Flag | Argument | Default | Description |
 |------|----------|---------|-------------|
-| `--ci` | | off | Clean-copy resources into the generated project instead of symlinking them. Use for CI / TestFlight. Default (off) **symlinks** resources so you can live-edit extension files and reload in Safari (`src/convert.ts`: `copyResources: values.ci`). |
+| `--ci` | | off | Clean-copy resources into the generated project instead of symlinking them. Use for CI / TestFlight. Default (off) **symlinks** resources so you can live-edit extension files and reload in Safari (`src/cli.ts`: `copyResources: values.ci \|\| archiveMode`). `--archive` and `--export` always copy. |
 | `--temp-load` | | off | Stage the extension only, no Xcode project, no build. Produces a folder + instructions for Safari 18's **Develop → Add Temporary Extension…** (`src/build/tempload.ts`). Cannot be combined with `--install` (exits `2`). |
 | `--zip` | | off | Also emit a distributable `.zip` of the staged extension (`<AppName>_SafariExtension.zip` in the output dir). |
 | `--clean` | | off | Wipe the output directory before staging, dropping stale leftovers (`a40114e`). |
@@ -83,6 +84,18 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | `--ipa` | `<file.ipa>` | none | With `--platforms ios`: write a development-signed `.ipa` (a zip of `Payload/<App>.app`) instead of installing. Its own flag rather than `-o ….ipa`, because `-o` names the directory that holds the Xcode project, the staged extension and the report, and config files persist it. Must end in `.ipa`; rejects `--install`, `--no-build`, `--temp-load` and batch runs (exit `2`). Not persistable. |
 | `--unsigned` | | off | With `--ipa`: build with code signing off (`CODE_SIGNING_ALLOWED=NO`), for an `.ipa` you sign with your own tooling. No device installs it as it is, so it is never the default and needs this flag. Rejects `--team` and `--device` (exit `2`); a `team` from a config file is dropped with a warning instead. Not persistable. |
 | `--result` | `<file>` | none | With `--platforms ios --install`: write the outcome of the install to `<file>` as one JSON object, however the run ends. Success: `{ok: true, bundleId, version, teamId, account, profileExpires, device}`, where `version` is the manifest version, `account` is `free` (7-day profile) or `paid`, and `profileExpires` is ISO 8601 (`teamId`, `account` and `profileExpires` are `null` when the profile can't be read). Failure: `{ok: false, errorKind, error, device}`, with `errorKind` one of `locked`, `unreachable`, `developerModeOff`, `appLimit`, `signing`, `build`, `other`. See [[Build and Install]]. Without `--platforms ios --install` exit `2`; in a batch exit `2`. Not persistable. |
+
+### Distribution
+
+Build a release archive and export it for the App Store, TestFlight or Developer ID, in place of the dev build (`6dd9d54`). How it works, what App Store Connect checks and which certificates each method needs: [[Build and Install]] → Distribution.
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--archive` | | off | Build a team-signed release `.xcarchive` per `--platforms` target: `<output>/<AppName>-macOS.xcarchive` and/or `<AppName>-iOS.xcarchive`. Needs a team: `--team`, or detected when `--team` is omitted; none found exits `1`, with no ad-hoc fallback. Carries the manifest version as `CFBundleShortVersionString`, copies resources as `--ci` does, and adds the Mac app's `LSApplicationCategoryType`. Rejects `--install`, `--temp-load`, `--no-build`, `--unsigned`, `--ipa` and `--device` (exit `2`). Prints `  Archive: <path>` per platform. |
+| `--export` | `app-store` \| `testflight` \| `developer-id` \| `development` | none | Archive (implies `--archive`), then `xcodebuild -exportArchive` with a generated `ExportOptions.plist` (automatic signing, the team, `destination export`) into `<output>/<AppName>-<platform>-<method>/`: `.pkg` (macOS App Store/TestFlight), `.ipa` (iOS) or `.app`. `testflight` is an App Store Connect build for internal testers only. `developer-id` is macOS only (`--platforms ios`/`all` exit `2`) and is not notarized. A `--debug` build exported for anything but `development` exits `2`. Prints `  Export:  <path>`. A failed export keeps the archive and exits `1`. |
+| `--upload` | | off | With `--export app-store` or `testflight`: `destination upload`, sending the build to App Store Connect with the Apple account signed in to Xcode instead of writing it locally. Any other method, or no `--export`, exits `2`. Prints `  Uploaded: App Store Connect (<macOS\|iOS>)`. |
+| `--build-number` | `<n>` | Unix time | With `--archive`/`--export`: `CFBundleVersion`, 1 to 3 dot-separated numbers (else exit `2`). App Store Connect refuses a build number it has already seen for a version. Not persistable: a fixed one fails the second upload. |
+| `--app-category` | `<c>` | `productivity` | With `--archive`/`--export`: the Mac app's `LSApplicationCategoryType`, as a short name (`utilities`, `developer-tools`) or the full UTI (`public.app-category.utilities`); anything else exits `2`. |
 
 > **README discrepancy:** the README shows `--team [<id>]` (bracketed optional argument). In `cli.ts`, `team` is `{ type: "string" }`, the value is **not** optional at the parser level: `--team` must be followed by a value (`auto` or a team id). "Plain `--install` auto-detects" is achieved by *omitting* `--team`, not by a bare `--team`. The README also says auto-detection reads the team from "a provisioning profile". `detectXcodeTeam` never takes a team from a profile alone: only Xcode's accounts and the keychain's signing certificates nominate a team, and the profiles only pick between those.
 
@@ -155,7 +168,7 @@ viaduct reads defaults from `./viaduct.config.json` automatically if present, or
 ```
 
 - **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
-- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`, `archive`, `export`, `upload`, `app-category`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`, `build-number`) are **not** persistable.
 - **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
 - Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
 - **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.
@@ -178,8 +191,8 @@ One failing input does not abort the batch; the run exits `1` if any input faile
 | Code | Meaning |
 |------|---------|
 | `0` | Success. Conversion completed / analysis found nothing blocking / standalone mode succeeded. |
-| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
-| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
+| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build or `--archive` with no team that can sign, an archive that failed or an `--export`/`--upload` that failed (the archive is kept), no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
+| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`, `--archive`/`--export` with `--install`/`--temp-load`/`--no-build`/`--unsigned`/`--ipa`/`--device`, an unknown `--export` method, `--upload` without `--export app-store`/`testflight`, `--export developer-id` for iOS, `--debug` with an `app-store`/`testflight`/`developer-id` export, an invalid `--build-number`/`--app-category` or either without an archive), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
 | `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. |
 
 ### How `--strict` / `--force` affect exit
@@ -232,6 +245,13 @@ CI / TestFlight-safe build (clean-copy resources instead of symlinking):
 
 ```bash
 viaduct ./my-extension.zip --ci
+```
+
+Archive for distribution and upload to TestFlight (internal testers), with an explicit build number:
+
+```bash
+viaduct ./my-extension --export testflight --upload --build-number 42
+# --export developer-id for a Mac app you hand out yourself (notarize it afterwards)
 ```
 
 Build, sign with an auto-detected Apple team, and install to Safari (persists across restarts):

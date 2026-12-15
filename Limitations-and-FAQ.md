@@ -172,6 +172,14 @@ Usually one of two dynamic-URL problems:
 
 **No, not for development.** For local dev / temp-load, no signing account is needed. For a build that **persists across Safari restarts**, use **team signing** (`--team`). The **App Store is only for distribution** to other users, not required to run your own converted extension.
 
+When you do want to ship it, viaduct builds what Xcode's Organizer would, with a paid Apple Developer Program team:
+
+- `--export app-store` or `--export testflight` (internal testers only) exports for App Store Connect, and `--upload` sends it there with the Apple account signed in to Xcode. Create the app in App Store Connect with the same bundle id first. The version is the manifest's, and the build number defaults to the current time, so every upload gets a higher one; `--build-number` sets it yourself.
+- `--export developer-id` makes a Mac app you can hand out yourself, once you notarize it (`xcrun notarytool`, then `xcrun stapler staple`).
+- `--archive` alone leaves the `.xcarchive` for Xcode → Window → Organizer.
+
+The distribution exports need an Apple Distribution or Developer ID certificate, which only the team's Account Holder or an Admin can create. An extension that uses native messaging can't go to the Mac App Store: its container app has to run unsandboxed to launch the native host, and the run warns about it. Screenshots, description, privacy answers and export compliance are still done in App Store Connect. See [[Build and Install]] → Distribution.
+
 ### How do I edit an extension's keyboard shortcuts?
 
 In **Safari → Settings → Extensions**. Safari has **no `chrome://extensions/shortcuts` page**. Note also that Safari honors at most **4** command shortcuts with a suggested key; if your extension declares more, viaduct keeps the first four's default chords and strips the rest's, those commands still exist and stay **bindable by the user in Safari → Settings → Extensions**, they just ship without a default shortcut. Shortcuts also require a **Ctrl/Command/Alt modifier** or Safari ignores them.
