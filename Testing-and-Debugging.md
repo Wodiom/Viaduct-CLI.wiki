@@ -188,6 +188,8 @@ chrome.storage.local.get("__viaduct_debug_log__", r => {
 });
 ```
 
+Each context also keeps its last 500 entries in memory, on the non-enumerable global `__viaductDebugRecent` (`get self.__viaductDebugRecent` over the [RPC bridge](#the-debug-rpc-bridge)). The stored copy is a read-merge-write of one key from every context, so two contexts flushing at once can drop one's batch: a background's top-level throw went missing from it while a content script flushed in the same second. `--test` reads both.
+
 A `--debug` build is a diagnostic artifact: it logs request URLs and trace state a shipped extension must not. Convert again without the flag before distributing anything.
 
 <a id="the-debug-rpc-bridge"></a>
@@ -306,7 +308,9 @@ Against Dark Reader 4.9.125 (exit `0`):
 ✓ Test passed in Safari Technology Preview 27.0 (22627.1.8.19.1)
 ```
 
-Against a fixture whose background and one content script throw at top level and whose other content script calls `console.error` (exit `1`):
+Dark Reader passed three of four runs. The fourth failed on a real, intermittent unhandled rejection in its background, `undefined is not an object (evaluating 'trie.regexps')` from `getSitesFixesFor` while answering a tab's first connection, which reads like the site-fix index being used before it has loaded. It is not chased here; it is the kind of thing a person clicking through would never see.
+
+Against a fixture whose background and one content script throw at top level and whose other content script calls `console.error` (exit `1`; the harness page counts as a second page for an `<all_urls>` script):
 
 ```
 › Testing in Safari Technology Preview 27.0 (22627.1.8.19.1), hidden …
@@ -314,10 +318,10 @@ Against a fixture whose background and one content script throw at top level and
 ✓ https://example.com/: injected #0 content.js; #2 throws.js
 ✗ https://example.com/: throws.js (content script #2) threw an uncaught error; Safari hides the message from content scripts, run it with the page's Web Inspector open to see it
 ✗ Uncaught error in background: Error: smoke fixture: background threw at top level @safari-web-extension://…/background.js:2:64
-! 2 console.error call(s) from the extension (reported, not failing the test):
-    [content] smoke fixture: content script ran and logged an error
+! 3 console.error call(s) from the extension (reported, not failing the test):
+    [content] smoke fixture: content script ran and logged an error (×2)
     [background] [idpoly] GLOBAL ERROR: Error: smoke fixture: background threw at top level …
-› 5 uncaught error(s) with no source the extension can be blamed for (the pages' own scripts, or Safari's message-less "Script error."); not counted.
+› 3 uncaught error(s) with no source the extension can be blamed for (the pages' own scripts, or Safari's message-less "Script error."); not counted.
 ✗ Test failed in Safari Technology Preview 27.0 (22627.1.8.19.1): 2 problem(s)
 ```
 
@@ -340,7 +344,7 @@ The build gets bundle id `com.viaduct.test.<app>` unless `--bundle-id` is given,
 3. enables it in STP's `WebExtensions/Extensions.plist` (through Foundation via `osascript -l JavaScript`; the file is a binary plist with dates) with every manifest permission and `*://*/*` granted, what a user would click through in Settings;
 4. serves a harness page on `127.0.0.1` and launches STP on it with `open -g -j`, hidden and without focus. The page long-polls the CLI for RPC requests, posts them into its content script and sends the replies back, so nothing needs AppleScript. Until the probe answers it reloads the page every 8 s, in case STP loaded the page before the extension;
 5. pings the background, then for each URL has the background open a background tab, waits for `status: "complete"` (30 s), and asks the tab's top frame which markers ran (`tabs.sendMessage` to `frameId: 0`, answered by the RPC listener the shim installs in every content script), waiting up to 6 s for `document_idle` entries;
-6. waits 2 s for the ring to flush, reads it through the background (or from disk with the `--logs` reader when the background never answered), keeps the entries written since the test began and sorts them;
+6. waits 2 s for the ring to flush and reads it: the in-memory entries of the background, the harness page and each test page (read before its tab closes), plus the stored copy through the background (or from disk with the `--logs` reader when the background never answered). It keeps one of each entry written since the test began and sorts them;
 7. closes its tabs, quits the STP it launched (quit Apple event, `SIGTERM` only to its own pid if that fails), removes its `Extensions.plist` entry, and unregisters the build (`pluginkit -r`, `lsregister -u`). The cleanup is synchronous and also runs from an exit handler, so Ctrl-C leaves nothing behind either. The extension's storage under STP's `WebExtensions/Default/` stays, so `viaduct --logs com.viaduct.test.<app>` can still read the full ring afterwards.
 
 Safari itself is never quit, focused or reconfigured.
