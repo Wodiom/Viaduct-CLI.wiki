@@ -57,7 +57,7 @@ Packaging needs a **full Xcode install, not just the Command Line Tools**. Both 
 
 The packager writes a host app target plus a Safari-extension `.appex` target into a generated `.xcodeproj`. Because a reused output dir can hold a stale project from a prior run (and `readdir` order is not guaranteed), `runPackager` prefers the project whose basename is exactly `<appName>.xcodeproj` before falling back to whatever it finds.
 
-**Resource copy vs. symlink.** `--copy-resources` is passed only when `opts.copyResources` is set. The CLI wires that to `--ci` (`copyResources: values.ci`, `src/cli.ts`); the default is `false`, which leaves the packager to **symlink** the staged resources for a fast dev loop. `--ci` clean-copies them into the project instead, which is what you want for a CI or TestFlight-safe archive.
+**Resource copy vs. symlink.** `--copy-resources` is passed only when `opts.copyResources` is set. The CLI wires that to `--ci` (`copyResources: values.ci`, `src/cli.ts`); the default is `false`, which leaves the project **referencing the staged files in place** (`path = ../../staged_extension/<entry>` for each top-level entry), so a restage reaches the next build without regenerating the project. `--ci` clean-copies them into the project instead, which is what you want for a CI or TestFlight-safe archive. Neither is a live link into Safari: Xcode copies the resources into the `.appex` at build time, so an installed app sees an edit only after a rebuild (checked on a built appex: `Contents/Resources/*.js` are regular files). `--watch` automates that loop ([[CLI Reference]]).
 
 ---
 

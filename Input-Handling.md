@@ -163,7 +163,7 @@ The containment check compares against the **realpath'd** root (`realRoot`), not
 A common point of confusion: **`stageExtension` does not implement a symlink-for-dev mode**: it always clean-copies. The `--ci` flag controls how resources are wired into the **Xcode project** during packaging, not how this module stages:
 
 - `--ci` sets `copyResources: true`, which `runPackager()` forwards as `--copy-resources`, the packager **clean-copies** resources into the project (CI/TestFlight-safe).
-- The default (`--ci` off) **symlinks** resources into the project so live source edits are picked up without re-staging. The staged dir is written to a **persistent** location (not scratch) precisely so those dev-mode symlinks survive scratch cleanup.
+- The default (`--ci` off) has the project **reference** the staged files in place, so a restage reaches the next build without regenerating the project. Source edits still need a restage first (the staged dir is a transformed copy) and a rebuild after (Xcode copies the files into the appex); `--watch` runs both. The staged dir is written to a **persistent** location (not scratch) precisely so those project references survive scratch cleanup.
 - `--clean` wipes the **output directory** before staging, to drop stale leftovers.
 
 See [[Build and Install]] for the packaging step and [[CLI Reference]] for the flags.
