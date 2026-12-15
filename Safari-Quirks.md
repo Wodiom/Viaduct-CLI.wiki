@@ -299,7 +299,7 @@ Ports needed their own path: a port's `sender` is the same fresh-object-per-read
 
 | Namespace | What viaduct does |
 |---|---|
-| `storage.sync` | Routed to `storage.local`, Safari has no iCloud sync, so data persists but does **not** sync across devices. Per-area `sync.onChanged` is synthesized as a filtered relay of the global `storage.onChanged` to match Chrome's area-scoped, single-arg event. |
+| `storage.sync` | Routed to `storage.local`, Safari has no iCloud sync, so data persists but does **not** sync across devices unless converted with `--icloud-sync` ([[Runtime Shim]]: Safari's own `storage.sync` slot can't be replaced from JS, so that area is published as `storage.__viaductSync` and the bundle's accesses are rewritten; and `runtime.sendNativeMessage` is undefined without the `nativeMessaging` permission, so the build adds it). Per-area `sync.onChanged` is synthesized as a filtered relay of the global `storage.onChanged` to match Chrome's area-scoped, single-arg event. |
 | `sidePanel` | Stubbed/emulated, opens via the action popover (Safari 17.4+), tab fallback on older; opens the page the extension actually configured (`side_panel.default_path` or a `setOptions({path})` call), not a hardcoded guess. |
 | `identity` | Stubbed so calls **reject** instead of throwing (real OAuth still can't complete, see [[OAuth Bridge]]). |
 | `notifications` | Backed by the Web Notification API (Safari keeps the permission). |

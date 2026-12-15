@@ -115,7 +115,7 @@ The analyzer's checks fall into manifest-level (`analyzeManifest`) and source-le
 | **Background `setTimeout`/`setInterval`** (`scanJsContent`, background files) | `warning` | Unreliable in suspended Safari background contexts. | Use `chrome.alarms`; persist to `storage.local`. | `744822b` |
 | **`importScripts()` in the MV3 service worker** (`scanJsContent`) | `info` (static) / `warning` (dynamic) | The SW becomes a module background page where `importScripts` is undefined; static literals are hoisted into `background.html`, dynamic args can't be. (Webpack chunk loaders are recognized and stay `info`.) | Replace dynamic `importScripts(expr)` with static ES imports. | `744822b` |
 | **`tabs.connect` (Safari 18 port bug)** (`CONNECT_RE`) | `warning` | Safari 18 breaks iframe ↔ content-script ports. | Use `contentWindow.postMessage` + `runtime.sendMessage`. |, |
-| **`storage` permission** (`analyzeManifest`) | `info` | `storage.sync` doesn't sync across iCloud devices (maps to local). | Implement custom cloud sync if needed. |, |
+| **`storage` permission** (`analyzeManifest`) | `info` | `storage.sync` doesn't sync across iCloud devices (maps to local). Dropped from a `--icloud-sync` conversion. | Convert with `--icloud-sync` (paid Apple Developer team). |, |
 | **iOS/iPadOS target caveats** (`scanExtension`, when `platforms` includes iOS) | `info` | Responsive UI required; some APIs (`contextMenus`, `notifications`, `downloads`, `cookies`) are gated; App Store distribution only. | Feature-detect per platform; test on iOS. | `0d9e8e4` |
 
 ### No-false-positive guard

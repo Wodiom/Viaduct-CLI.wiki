@@ -12,7 +12,7 @@ If something here bites you, please **don't** open a conversion bug. Read the re
   - [Blocking `webRequest` can't block in Safari](#1-blocking-webrequest-cant-block-in-safari)
   - [`chrome.identity` / hardcoded OAuth redirect can't complete login](#2-chromeidentity--hardcoded-oauth-redirect-cant-complete-login)
   - [A site's `frame-ancestors` allowlist cannot name a Safari extension](#2b-a-sites-frame-ancestors-allowlist-cannot-name-a-safari-extension)
-  - [`storage.sync` doesn't sync across devices](#3-storagesync-doesnt-sync-across-devices)
+  - [`storage.sync` doesn't sync across devices (unless `--icloud-sync`)](#3-storagesync-doesnt-sync-across-devices)
   - [Native messaging has no host manifest / host binary](#4-native-messaging-has-no-host-manifest--host-binary)
   - [`declarativeNetRequest` header rules do nothing on web pages](#5-declarativenetrequest-header-rules-do-nothing-on-web-pages)
   - [APIs with no Safari equivalent are stubbed](#6-apis-with-no-safari-equivalent-are-stubbed)
@@ -65,11 +65,20 @@ Stripping the header is not available either: Safari's `declarativeNetRequest` a
 
 ### 3. `storage.sync` doesn't sync across devices
 
-**What breaks.** `chrome.storage.sync` reads and writes keep working, and data **persists**: but it does not sync across a user's devices.
+**What breaks.** By default, `chrome.storage.sync` reads and writes keep working and data **persists**, but it does not sync across a user's devices.
 
-**Why.** viaduct maps `storage.sync` onto `storage.local` because **Safari has no iCloud-backed sync** surface for web extensions. Local persistence is preserved; cross-device replication is simply not available on the platform.
+**Why.** Safari gives web extensions no iCloud-backed sync: its own `storage.sync` is a local-only area (and the shim maps `storage.sync` onto `storage.local` where a host has none). Replicating needs a native piece with an iCloud entitlement, which only a team-signed app can carry.
 
-**Real fix.** None at the extension layer for true sync. If cross-device state is essential, back it with your own hosted sync service. For most extensions, local persistence is enough and no action is needed.
+**Real fix.** Convert with **`--icloud-sync`** and a paid Apple Developer Program team (`--team <id|auto>` or `--install`). `storage.sync` then replicates through iCloud key-value storage across the Macs, iPhones and iPads signed in to the same Apple Account that have the app installed. What to expect:
+
+- **Not instant.** The extension's appex is a short-lived process, so iCloud can't push a change into the extension. The background page pulls when it starts, shortly after a write, and every minute while it runs; a change from another device shows up then (plus however long iCloud takes to deliver it, usually seconds, longer under Apple's throttling).
+- **Conflicts:** when this device and iCloud both changed the same key since they last agreed, iCloud's value wins, as Chrome's own first sync does, so a fresh install's defaults never overwrite the settings you already have elsewhere.
+- **Free personal teams can't use iCloud**, so the flag refuses them; an ad-hoc, unsigned or `--temp-load` build can't carry the entitlement either.
+- **Not migrated:** values a build without the flag stored in `storage.sync` stay in Safari's local area and aren't copied over.
+- **Only `.storage.sync` member accesses are rerouted** (rewritten to the shim's `storage.__viaductSync` at conversion, since Safari's own `storage.sync` slot can't be replaced from JS). A bundle that destructures `const { sync } = chrome.storage` or reads `storage["sync"]` keeps Safari's local-only area.
+- Chrome's quotas apply (`QUOTA_BYTES` 102400, `QUOTA_BYTES_PER_ITEM` 8192, `MAX_ITEMS` 512) with Chrome's error messages; the per-minute and per-hour write limits are not enforced.
+
+Without the flag nothing changes. If cross-device state must also reach browsers other than Safari, back it with your own hosted sync service.
 
 ### 4. Native messaging has no host manifest / host binary
 
