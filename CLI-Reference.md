@@ -108,6 +108,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | `--analyze` | | off | Analyze and report only, no conversion. Prints issues **and** previews the exact manifest rewrites the converter would apply (side-effect-free `transformManifest`). |
 | `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`** (else exit `2`). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. |
 | `--report` | `<file>` |, | With `--analyze`, also write the report to `<file>`, JSON if `--json`, else Markdown. **Only valid with `--analyze`** (else exit `2`). |
+| `--baseline` | `<file>` |, | With `--analyze`, compare against an earlier `--analyze --json` report and gate the exit code only on issues it doesn't list. Issues match on category + message + file, never the line, so an issue that only moved is still known. Output tags each issue `[new]` or `[baseline]`, lists the ones fixed since, and the JSON gains `new` per issue plus a `baseline` object (see [[Analyzer]]). **Only valid with `--analyze`** and a single input (else exit `2`); a missing or malformed baseline also exits `2`. Used by the [[GitHub Action]]. |
 
 ### Diagnostics
 
@@ -157,7 +158,7 @@ viaduct reads defaults from `./viaduct.config.json` automatically if present, or
 ```
 
 - **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
-- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `baseline`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
 - **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
 - Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
 - **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.
@@ -169,6 +170,7 @@ Passing multiple positionals converts each independently (`33e9bce`). Single-fil
 
 - `--output` (one directory can't hold several extensions, omit it; each gets its default `./<App>_Safari`)
 - `--report` (names a single file)
+- `--baseline` (describes one extension)
 - `--json` (emits one object per extension → not parseable as one stream; run one at a time)
 - `--app-name` / `--bundle-id` (apply to one extension)
 - `--ipa` (names a single file)
@@ -180,8 +182,8 @@ One failing input does not abort the batch; the run exits `1` if any input faile
 | Code | Meaning |
 |------|---------|
 | `0` | Success. Conversion completed / analysis found nothing blocking / standalone mode succeeded. |
-| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
-| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
+| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues (with `--baseline`, new ones), an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
+| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` or `--baseline` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
 | `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. |
 
 ### How `--strict` / `--force` affect exit
@@ -190,6 +192,7 @@ The blocking count comes from `countBlocking(issues, strict)`, issues with `seve
 
 - **Convert path** (`src/convert.ts`): if blocking `> 0` and **not** `--force`, it prints `"<n> blocking … Re-run with --force to convert anyway."` and the run exits `1`. `--force` proceeds regardless. `--strict` widens what counts as blocking.
 - **Analyze path** (`--analyze`): returns `1` when the blocking count is `> 0`, else `0`. Because auto-fixed issues are excluded, `--analyze` and a real convert agree on the verdict. With `--strict`, `--analyze` exits `1` if **any** warning or error is present. The analyze exit code was fixed in `146b6ca` (and `process.exitCode` is set rather than calling `process.exit()` so a piped `--json` payload isn't truncated).
+- **Analyze with `--baseline`**: the same `countBlocking(…, strict)`, but over the issues the baseline doesn't list. A known error doesn't fail the run; a new one does. With `--strict` a new warning fails it too, a known one doesn't. `--force` doesn't change the analyze exit code, with or without a baseline. The JSON `blocking` and `convertible` still describe the whole extension (what a convert would do); the gate count is `baseline.blocking`.
 
 ## Common recipes
 
@@ -215,6 +218,13 @@ Strict CI gate, fail the analysis if there is any warning or error:
 
 ```bash
 viaduct ./my-extension.zip --analyze --strict
+```
+
+Fail only on issues introduced since a saved report (the [[GitHub Action]] does this on every pull request):
+
+```bash
+viaduct ./my-extension --analyze --json --report viaduct-baseline.json   # once, commit the file
+viaduct ./my-extension --analyze --baseline viaduct-baseline.json        # exits 1 only on new blocking issues
 ```
 
 Stage for Safari 18 "Add Temporary Extension…" (no Xcode, no build):
@@ -287,6 +297,7 @@ viaduct --list
 
 - [[Conversion Pipeline]], how an input becomes a staged/built Safari extension.
 - [[Analyzer]], the issue checks behind `--analyze` and the blocking-vs-warning model.
+- [[GitHub Action]], `--analyze --baseline` on every pull request.
 - [[Build and Install]], Xcode project generation, signing, and Safari registration (`--install`, `--team`, `--verify`).
 - [[Runtime Shim]], the compatibility shim injected unless `--no-shim`.
 - [[Limitations and FAQ]], Safari-specific constraints (e.g. the 4-shortcut `commands` cap `d3fcb9a`, stripped permission tokens `774d0a8`).
