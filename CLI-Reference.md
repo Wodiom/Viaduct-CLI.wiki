@@ -29,6 +29,8 @@ viaduct --logs <name>              # dump a --debug build's persisted debug log
 | `.xpi` (zip-based) | Treated as a ZIP. |
 | Unpacked extension directory | The folder holding `manifest.json` is passed through directly (no extraction; `xattr -cr` is *not* run on your source tree). |
 | Chrome Web Store URL | e.g. `https://chromewebstore.google.com/detail/<name>/<id>` (legacy `chrome.google.com/webstore/detail/…` also works). The 32-char extension id is pulled from the URL and the `.crx` is fetched from Google's `clients2` CRX endpoint. |
+| Edge Add-ons URL | e.g. `https://microsoftedge.microsoft.com/addons/detail/<name>/<id>`. The `.crx` is fetched over https from Microsoft's extension update service. |
+| Opera add-ons URL | e.g. `https://addons.opera.com/en/extensions/details/<name>/`. The `.crx` is fetched from `addons.opera.com/extensions/download/<name>/`. |
 | Direct `.crx` / `.zip` download URL | `http(s)` link to the package itself; downloaded and detected by magic bytes. |
 
 **Magic-byte detection.** Archive type is sniffed from the file's leading bytes (`Cr24` → CRX, `PK\x03\x04` → ZIP), *not* from the file extension, so a CRX renamed to `.zip`, or a zip-based `.xpi`, still converts. The suffix is only a fallback when the bytes are inconclusive. (Verified in `src/input/extract.ts` `sniffArchiveKind` / `extractExtension`, and `src/input/download.ts` `inferKind` for downloads.)
