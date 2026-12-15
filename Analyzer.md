@@ -188,9 +188,36 @@ On a corrupt archive or missing manifest, JSON mode still emits parseable output
 
 `appName` is the extension name with spaces and punctuation other than `-`/`_` removed (`deriveAppName`), and `bundleId` is the default `defaultBundleId` gives that name.
 
+With `--baseline`, the payload gains fields and changes no existing one (Viaduct.app reads `issues[].severity/category/message/autoFixed/shimmed` and never passes `--baseline`). See [Baseline](#baseline---baseline-file) below.
+
 ### Report file (`--report <file>`)
 
 Writes the report to disk. With `--json` it writes the JSON payload; otherwise it writes the Markdown report (`buildReportMarkdown`), the same document `writeReportFile` drops as **`CONVERSION_REPORT.md`** next to a real conversion's output, so the issue list survives past terminal scrollback (useful for CI logs / handoff). The Markdown report leads with a `Status:` line, per-severity counts, a **Removed permissions** section, a **Manifest changes** section, then the grouped issues with `_(shimmed …)_` / `_(auto-fixed)_` tags.
+
+### Baseline (`--baseline <file>`)
+
+An extension with existing Safari debt can't adopt `--analyze` as a pull request gate: every run fails on the same old errors. `--baseline` takes an earlier `--analyze --json` report (typically committed, or written from the base branch) and gates only on what it doesn't list. `src/analyze/baseline.ts` holds the logic; the [[GitHub Action]] is its main consumer.
+
+- **Matching key:** `category` + `message` + `file`. The line is left out on purpose, so an edit above an issue doesn't turn it into a new one. A message that embeds a value (a missing icon's path, an invalid version string) changes when that value does; that reads as one fixed and one new issue, which is what happened.
+- **Counting:** matching consumes occurrences. A baseline that lists an issue once covers one current occurrence; a second identical one is new.
+- **Gate:** `countBlocking(newIssues, strict)`. Known issues never fail the run, not even under `--strict`, and a new auto-fixed error doesn't block here any more than it does elsewhere. `--force` has no effect on `--analyze`.
+- **Bad baseline:** a missing file, invalid JSON, a JSON value that isn't a report object, a report with no `issues` array (including the `{"error": …}` a failed analysis writes) or an issue without a valid `severity`/`category`/`message` exits `2` before any analysis. Treating it as empty would flag all the debt; treating it as covering everything would wave regressions through.
+- **Terminal:** each issue gets `[new]` or `[baseline]` after its location, a **Fixed since the baseline** list follows, and the verdict reads `No new blocking issues (N known from the baseline).` or `N new blocking issue(s) not in the baseline.`
+- **Markdown (`--report` without `--json`):** new issues carry `_(new)_`, the `Status:` line uses the same baseline wording, and a **Fixed since the baseline** section closes the report.
+- **JSON:** every issue gains `"new": true|false`, and a top-level `baseline` object is added. `blocking` and `convertible` keep describing the whole extension, as a convert would see it; the exit code follows `baseline.blocking`.
+
+```json
+"baseline": {
+  "file": "viaduct-baseline.json",
+  "new": 1,
+  "known": 4,
+  "fixed": 1,
+  "blocking": 1,
+  "fixedIssues": [
+    { "severity": "error", "category": "icons", "message": "Declared icon \"old.png\" is missing…", "file": "manifest.json" }
+  ]
+}
+```
 
 ---
 
@@ -199,5 +226,6 @@ Writes the report to disk. With `--json` it writes the JSON payload; otherwise i
 - **[[Manifest Transform]]**: the counterpart that actually applies the rewrites the analyzer previews.
 - **[[Runtime Shim]]**: what backs every `[shimmed]` finding (UA spoof, native-messaging broker, storage sync→local, dead-navigation swallowing).
 - **[[Safari Quirks]]**: the underlying WebKit/Safari behaviors these checks defend against (per-install origin, `world:"MAIN"` on 18.4+, Safari 18 port bug, PNG-only icons).
-- **[[CLI Reference]]**: `--analyze`, `--json`, `--report`, `--strict`, `--force`.
+- **[[CLI Reference]]**: `--analyze`, `--json`, `--report`, `--baseline`, `--strict`, `--force`.
+- **[[GitHub Action]]**: `--analyze --baseline` on every pull request.
 - **[[Limitations and FAQ]]**: what can't be shimmed at all (blocking `webRequest` network blocking, favicon access).

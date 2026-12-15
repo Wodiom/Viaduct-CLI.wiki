@@ -14,7 +14,7 @@ If something here bites you, please **don't** open a conversion bug. Read the re
   - [A site's `frame-ancestors` allowlist cannot name a Safari extension](#2b-a-sites-frame-ancestors-allowlist-cannot-name-a-safari-extension)
   - [`storage.sync` doesn't sync across devices](#3-storagesync-doesnt-sync-across-devices)
   - [Native messaging has no host manifest / host binary](#4-native-messaging-has-no-host-manifest--host-binary)
-  - [`declarativeNetRequest` header rules do nothing in Safari](#5-declarativenetrequest-header-rules-do-nothing-in-safari)
+  - [`declarativeNetRequest` header rules do nothing on web pages](#5-declarativenetrequest-header-rules-do-nothing-on-web-pages)
   - [APIs with no Safari equivalent are stubbed](#6-apis-with-no-safari-equivalent-are-stubbed)
   - [Platform-internal issues that are NOT converter bugs](#7-platform-internal-issues-that-are-not-converter-bugs)
   - [Code evaluated in a `sandbox` page can't run](#8-code-evaluated-in-a-sandbox-page-cant-run)
@@ -79,13 +79,15 @@ Stripping the header is not available either: Safari's `declarativeNetRequest` a
 
 **Real fix.** viaduct ships a **native-messaging broker** (the container app runs a loopback broker that can launch a Chrome native-messaging host from its on-disk manifest and pipe the stdio framing; the sandboxed app extension relays to it). But the broker only carries the frames, **you implement the actual response** in the app's `SafariWebExtensionHandler` (its `beginRequest` method). The permission stays; the host model changes. See **[[Build and Install]]** for where the handler lives in the generated Xcode project. *(Broker added in `05cc244`; usage flagging in `a9c2e80`.)*
 
-### 5. `declarativeNetRequest` header rules do nothing in Safari
+### 5. `declarativeNetRequest` header rules do nothing on web pages
 
-**What breaks.** Every `modifyHeaders` rule, in both **static rulesets** and **dynamic** `updateSessionRules` / `updateDynamicRules` calls. Spoofing `User-Agent` or `Referer`, stripping `Cookie`, injecting an auth header, a **CORS bypass**, removing `X-Frame-Options` — none of it converts. Every other rule in the ruleset is kept and works.
+**What breaks.** Every `modifyHeaders` rule that targets **web pages**, in both **static rulesets** and **dynamic** `updateSessionRules` / `updateDynamicRules` calls: navigations, a page's subresources, rules scoped to a page's domain or tab, and every response-header rule. Spoofing `User-Agent` or `Referer` for a site, stripping `Cookie`, a **CORS bypass**, removing `X-Frame-Options` — none of it converts. Every other rule in the ruleset is kept and works.
+
+**What still works.** Header rules aimed at the extension's **own** `fetch`/XHR requests, static or dynamic: the shim applies them itself (an auth or client header on the extension's API calls, for example). Settable headers go out with the request; forbidden ones such as `User-Agent` only reach the server when the request is retried through the native-host proxy. The conversion note says how many dropped rules fall on each side ([[Safari Quirks]] D1a).
 
 **Why.** Safari *accepts* such a rule, stores it and lists it back, and then never applies it to a request. Measured on Safari 26.6.2 against a live server, with a `block` rule in the same call blocking correctly as the control — so the rule list is compiled and live and the header action alone is inert. Response headers are not implemented at all (WebKit bug 263818), and a header name off WebKit's 93-name allowlist makes the call throw *synchronously*, which would abort the extension's own registration code. Full evidence table in [[Safari Quirks]] D1.
 
-**Real fix.** Move the header rewrite to a **native-messaging proxy** — the native host fetches server-side and can set anything. There is no in-browser substitute: JS cannot set forbidden headers, blocking `webRequest` cannot rewrite them, and DNR ignores them.
+**Real fix.** For web pages, none in the browser: page requests never pass through extension code, JS cannot set forbidden headers, blocking `webRequest` cannot rewrite them, and DNR ignores them. A header the extension needs on its own backend calls can be set by a **native-messaging proxy**, which fetches server-side and can set anything; that is what the shim's proxy retry does.
 
 **Two related DNR warnings** (rules are *dropped*, not crashed):
 
@@ -190,13 +192,13 @@ Use the **DNR-based** build, not the blocking-`webRequest` one. For uBlock Origi
 
 ### What's the fastest way to iterate?
 
-**`--temp-load`.** It stages the extension for Safari 18+'s **"Add Temporary Extension"** (Develop menu), **no Xcode build, no signing**, fastest edit-reload loop:
+**`--temp-load --watch`** on the unpacked folder. `--temp-load` stages the extension for Safari 18+'s **"Add Temporary Extension"** (Develop menu), **no Xcode build, no signing**; `--watch` restages it on every save, new files and manifest edits included:
 
 ```
-viaduct ./my-extension.zip --temp-load
+viaduct ./my-extension --temp-load --watch
 ```
 
-Then in Safari: Settings → Developer → enable "Allow Unsigned Extensions", then Develop → "Add Temporary Extension". See **[[Testing and Debugging]]**.
+Add the staged folder once in Safari (Settings → Developer → enable "Allow Unsigned Extensions", then Develop → "Add Temporary Extension"), then after each save click **Reload** on it in Settings → Extensions. A temporary extension is gone after a Safari quit, so add it again then. When you need the real app (native messaging, a proxy host, anything that persists), `--watch` with a build rebuilds and, with `--install`, reinstalls on every save; Safari reloads the extension when the app is replaced. See **[[Testing and Debugging]]**.
 
 ### Free vs. paid Apple account, what's the difference for persistence?
 
@@ -232,7 +234,7 @@ The three issue templates on [Viaduct-CLI](https://github.com/Wodiom/Viaduct-CLI
 | **It converted fine but misbehaves in Safari**: no conversion error, wrong runtime behavior. | **Converted but broken** (`bug`) | **Extension** name/version, **expected** vs **actual** behavior (with **Safari console errors**), exact **steps to reproduce** (convert command → load → …), and **Safari & macOS version**. |
 | **You want a capability viaduct doesn't have yet.** | **Feature request** (`enhancement`) | The **problem/motivation** (what you can't do today), a **proposed solution**, and any **alternatives / workarounds** you tried. |
 
-**Before filing anything**, check this page: if your symptom is a documented limitation (blocking `webRequest`, `chrome.identity` OAuth, `storage.sync` not syncing, DNR header rules being inert, a stubbed API, or a WebKit-internal issue), it is **working as designed** and a bug report won't change the platform. The right move there is the listed remediation, or a **Feature request** if you have a concrete idea for a bridge viaduct could add.
+**Before filing anything**, check this page: if your symptom is a documented limitation (blocking `webRequest`, `chrome.identity` OAuth, `storage.sync` not syncing, DNR header rules being inert on web pages, a stubbed API, or a WebKit-internal issue), it is **working as designed** and a bug report won't change the platform. The right move there is the listed remediation, or a **Feature request** if you have a concrete idea for a bridge viaduct could add.
 
 ---
 

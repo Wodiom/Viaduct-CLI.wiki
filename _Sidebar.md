@@ -7,6 +7,7 @@
 **Use**
 - [[CLI Reference]]
 - [[Build and Install]]
+- [[GitHub Action]]
 - [[Tested Extensions]]
 - [[Limitations and FAQ]]
 
