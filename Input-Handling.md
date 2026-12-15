@@ -25,12 +25,16 @@ The pipeline that wires these together (input → stage → transform → build)
 
 1. **Chrome Web Store detail URL**: `extractStoreId()` parses the URL and, if the host is `chromewebstore.google.com` or the legacy `chrome.google.com` (`/webstore/detail/…`), pulls out the **32-char extension id**. The id alphabet is `a` through `p` (`EXT_ID_RE = /^[a-p]{32}$/`), Chrome's base-16-ish encoding. The scan walks path segments **last-to-first** because store URLs put the id in the final segment.
 
-2. **Direct `.crx` / `.zip` URL**: anything `isUrl()` accepts (`http://` or `https://`) that is *not* a store URL is fetched verbatim.
+2. **Microsoft Edge Add-ons detail URL** (`https://microsoftedge.microsoft.com/addons/detail/<name>/<id>`): `extractEdgeId()` pulls the 32-char id the same way. Edge's on-demand `?response=redirect` endpoint hands back a plain `http://` CDN link, which the downloader refuses, so viaduct instead POSTs an Omaha 3.1 update check (`edgeUpdateRequest()`) to `edge.microsoft.com/extensionwebstorebase/v1/crx` and downloads the `https://` `codebase` from the reply (`edgeCodebase()`). No codebase (unknown or delisted id) is a hard error.
+
+3. **Opera add-ons detail URL** (`https://addons.opera.com/<lang>/extensions/details/<name>/`, language segment optional): `extractOperaSlug()` takes the segment after `details`, and the package is fetched from `https://addons.opera.com/extensions/download/<name>/` (a CRX, no Referer needed). Themes are not accepted.
+
+4. **Direct `.crx` / `.zip` URL**: anything `isUrl()` accepts (`http://` or `https://`) that is *not* one of the store URLs above is fetched verbatim.
 
 `downloadExtension()` branches on `extractStoreId()`:
 
 - Store id found → download from the CRX endpoint.
-- Looks like a store URL but **no id found** → hard error with the expected `…/detail/<name>/<id>` shape, rather than blindly fetching an HTML page.
+- Looks like a store URL but **no id found** → hard error with the expected `…/detail/<name>/<id>` shape, rather than blindly fetching an HTML page. Edge and Opera URLs get the same treatment with their own expected shape.
 - Otherwise → fetch the URL directly.
 
 ### How the CRX download URL is built
@@ -163,8 +167,8 @@ The containment check compares against the **realpath'd** root (`realRoot`), not
 A common point of confusion: **`stageExtension` does not implement a symlink-for-dev mode**: it always clean-copies. The `--ci` flag controls how resources are wired into the **Xcode project** during packaging, not how this module stages:
 
 - `--ci` sets `copyResources: true`, which `runPackager()` forwards as `--copy-resources`, the packager **clean-copies** resources into the project (CI/TestFlight-safe).
-- The default (`--ci` off) **symlinks** resources into the project so live source edits are picked up without re-staging. The staged dir is written to a **persistent** location (not scratch) precisely so those dev-mode symlinks survive scratch cleanup.
-- `--clean` wipes the **output directory** before staging, to drop stale leftovers.
+- The default (`--ci` off) has the project **reference** the staged files in place, so a restage reaches the next build without regenerating the project. Source edits still need a restage first (the staged dir is a transformed copy) and a rebuild after (Xcode copies the files into the appex); `--watch` runs both. The staged dir is written to a **persistent** location (not scratch) precisely so those project references survive scratch cleanup.
+- `--clean` wipes the **output directory** before staging, to drop stale leftovers. It leaves the Xcode project directory and `viaduct-backups/`, whose developer files the run carries over ([[Build and Install]]).
 
 See [[Build and Install]] for the packaging step and [[CLI Reference]] for the flags.
 

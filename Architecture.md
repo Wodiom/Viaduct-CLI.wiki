@@ -29,6 +29,7 @@ Source is grouped **by pipeline concern**: five folders (`input/`, `manifest/`, 
 src/
 ├── cli.ts            entry point — arg/config parsing, subcommands, calls convert()
 ├── convert.ts        the orchestrator — runs the whole pipeline in order
+├── watch.ts          --watch: watch the source dir, classify changes, re-run convert()
 ├── types.ts          Manifest, Issue, ConvertOptions, ConvertResult, Platforms, Severity
 ├── util.ts           run() (child_process), logging (info/ok/warn/fail), moveBundle, commandExists
 ├── paths.ts          single source of truth for bundled-asset dirs (templates/, runtime/)
@@ -55,6 +56,7 @@ src/
 │   ├── packager.ts     run the Apple packager, patch bundle ids/version, native handler, xcodebuild
 │   ├── xcproj.ts       read/patch the Xcode project file (project.pbxproj, or Xcode 27's JSON project.xcproj)
 │   ├── appicon.ts      Icon Composer AppIcon.icon (system derives every icon style) beside the packager's asset catalog
+│   ├── developer-files.ts  ViaductNativeHooks.swift, and carrying developer files into a re-run's new project
 │   ├── installer.ts    move app → ~/Applications, register with Safari, uninstall, broker agent
 │   ├── tempload.ts     write Safari-18 "Add Temporary Extension…" instructions
 │   ├── verify.ts       check pluginkit registered/enabled the extension; read back its signature
@@ -74,6 +76,7 @@ src/
 | --- | --- |
 | `cli.ts` | Entry point (`#!/usr/bin/env node`). Parses argv with `node:util` `parseArgs`, overlays an optional `viaduct.config.json`, validates bundle-id / Safari-version / team-id, dispatches the meta subcommands (`--analyze`, `--doctor`, `--list`, `--uninstall`, `--logs`, `--version`), handles batch runs, calls `convert()` per input, and afterwards checks the signature (`verifySigning`) when team signing was requested and runs `--verify`. |
 | `convert.ts` | The orchestrator. A single `convert(opts)` function that runs the full pipeline (see below) inside a scratch dir with SIGINT/SIGTERM cleanup. Owns the blocking-error gate and the input↔output overlap guard. |
+| `watch.ts` | `--watch`. Snapshots the source tree (`snapshotTree`, skipping `isIgnored` paths), debounces file events (`createDebouncer`), sorts a diff into content vs. structural (`classifyChanges`), picks restage or full conversion for the run's mode (`planAction`), and calls `convert()` again, with `stageOnly` for a `--no-build` restage. See [[CLI Reference#watch]]. |
 | `types.ts` | Shared types only, `Manifest` (a permissive structural shape of `manifest.json`), `Issue`/`Severity`, `ConvertOptions`, `ConvertResult`, `Platforms`. |
 | `util.ts` | `run(cmd, args)`, the single `spawnSync` wrapper every subprocess goes through (never throws; maps ENOENT → exit 127). Colorized stderr logging (`info`/`ok`/`warn`/`fail`), `commandExists`, and `moveBundle` (rename with cross-volume `ditto` fallback). |
 | `paths.ts` | Exports `TEMPLATE_DIR`, `RUNTIME_DIR`, `PACKAGE_ROOT`, resolved from `import.meta.url` of `paths.ts` itself. Single source of truth so any module, at any folder depth, finds the bundled assets. |
@@ -120,6 +123,7 @@ src/
 | `packager.ts` | Wraps Apple's toolchain: `runPackager` (invokes `safari-web-extension-packager`), `patchProjectBundleIds`, `setBuildVersion`, `writeNativeHandler` / `writeAppBroker` / `unsandboxAppTarget` / `grantDownloadsFolder` (the native handler: CORS proxy, native-messaging broker, `chrome.downloads` writer), `buildXcodeProject`, `buildIosApp` / `packageIpa` (the iOS device build and `.ipa`), `verifyBuiltBundleId`, plus toolchain probes (`pluginkitStatus`, `unsignedExtensionsAllowed`, `detectXcodeTeam`, `deriveAppName`, `defaultBundleId`). |
 | `xcproj.ts` | `readProjectFile` / `writeProjectFile` plus settings-block helpers (`editSettingsBlocks`, `getSetting`, `setSetting`, `isExtensionBlock`). Xcode 27's packager writes `project.xcproj`, a JSON document with trailing commas, instead of `project.pbxproj`; every patcher in `packager.ts` and `appicon.ts` reads the project through here and handles whichever file it finds (`0ae45ba`). |
 | `appicon.ts` | `writeAppearanceAwareIcon(...)` writes an Icon Composer `AppIcon.icon` (one white fill plus the extension's glyph; macOS 27 derives Dark/Clear/Tinted from it) next to every asset catalog and registers it in the project file (pbxproj or xcproj); `sourceIconFor` picks the glyph, `imageSize` sizes it, `glyphStats` / `invertsInDark` decide whether a dark silhouette is repainted white; `xcodeMajorVersion` gates it on Xcode 26+. |
+| `developer-files.ts` | `ensureNativeHooks` writes `ViaductNativeHooks.swift` beside the generated handler once and registers it in the handler's targets. `setAsidePreviousProject` / `finishProject` / `settlePreviousProject` carry the files a developer added to the project, and their target membership, across the packager's `--force` wipe on a re-run; `cleanOutputDir` is `--clean`. `readProjectModel` / `registerFiles` read and add file references in either project format. See [[Build and Install]]. |
 | `installer.ts` | `installToSafari(...)` moves the built app into `~/Applications` and registers it with LaunchServices/Safari; `uninstallFromSafari`, `listSafariExtensions` / `parsePluginkitList`, and cleanup of the broker LaunchAgent earlier installs wrote (`removeLegacyBrokerAgent`). |
 | `tempload.ts` | `writeTempLoadInstructions(...)`, the tiny helper for `--temp-load` (stage-only, no Xcode). |
 | `verify.ts` | `verifyInSafari(bundleId)`, reads `pluginkit` to confirm Safari registered and enabled the freshly installed extension (backs `--verify`). `verifySigning` reads the `.appex` signature back with `codesign` so a team-signed run that produced an ad-hoc bundle fails. |
@@ -171,10 +175,12 @@ raiseMinVersionForMainWorld         manifest/manifest  → strict_min_version �
 writeManifest + injectPopupSizing   manifest + runtime → write manifest.json, size the popup/side panel
 writeReportFile                     analyze/report.ts  → <output>/CONVERSION_REPORT.md
 ── if --temp-load: writeTempLoadInstructions and STOP ──
+setAsidePreviousProject             build/developer-files → move an earlier run's project out of the packager's way
 runPackager                         build/packager.ts  → safari-web-extension-packager → .xcodeproj
 patchProjectBundleIds + setBuildVersion   build/packager → unique bundle ids + per-build version
 writeAppearanceAwareIcon            build/appicon.ts   → (Xcode 26+) AppIcon.icon that follows Light/Dark Mode
-writeNativeHandler / writeAppBroker build/packager.ts  → (if proxy hosts, nativeMessaging, or downloads)
+writeNativeHandler / writeAppBroker build/packager.ts  → (if proxy hosts, nativeMessaging, downloads, or earlier hooks) + ViaductNativeHooks.swift
+finishProject                       build/developer-files → developer files back with their targets, edits saved, record written
 ── if --no-build: STOP with the project ──
 buildXcodeProject → verifyBuiltBundleId   build/packager → xcodebuild, then confirm compiled ids
 ── if --install: installToSafari, else moveBundle to a stable path ──
