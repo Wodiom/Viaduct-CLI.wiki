@@ -170,6 +170,7 @@ A single object per extension (batch + `--json` is rejected, one extension at a 
     "Version `1.2` → `1.2.0` (Apple format).",
     "Background made non-persistent (MV2 → Safari)."
   ],
+  "hostAppFeatures": ["nativeMessaging", "proxy"],
   "issues": [
     {
       "severity": "warning",
@@ -187,6 +188,8 @@ A single object per extension (batch + `--json` is rejected, one extension at a 
 On a corrupt archive or missing manifest, JSON mode still emits parseable output rather than a stack trace: `{ "error": "<message>", "convertible": false }`.
 
 `appName` is the extension name with spaces and punctuation other than `-`/`_` removed (`deriveAppName`), and `bundleId` is the default `defaultBundleId` gives that name.
+
+`hostAppFeatures` lists what only works through the native handler in the Xcode-built host app, so an extension loaded without one (`--temp-load`) loses it: `"nativeMessaging"` for the `nativeMessaging` permission, `"downloads"` for `downloads` in `permissions` or `optional_permissions`, and `"proxy"` when the manifest declares backend hosts (`deriveProxyHosts`) or a static DNR ruleset sets a header Safari forbids (`collectStaticHeaderRules`). It is always present, `[]` when nothing applies, and lists each value once in that order (`src/analyze/host-app.ts`).
 
 With `--baseline`, the payload gains fields and changes no existing one (Viaduct.app reads `issues[].severity/category/message/autoFixed/shimmed` and never passes `--baseline`). See [Baseline](#baseline---baseline-file) below.
 
