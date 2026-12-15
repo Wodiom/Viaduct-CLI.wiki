@@ -113,6 +113,28 @@ There used to be an `npm run corpus` script for it (`npm run build && node scrip
 
 ---
 
+<a id="fastest-way-to-iterate"></a>
+## The fastest way to iterate
+
+Point viaduct at the unpacked folder you edit and let it watch:
+
+```bash
+viaduct ./my-extension --temp-load --watch          # restage only; Reload in Safari
+viaduct ./my-extension --watch --install --team auto --no-safari-restart   # rebuild + reinstall
+```
+
+The staged folder is a transformed copy of the source (rewrites, guards, the shim), and an installed app's appex is a copy of that, so no edit reaches Safari on its own. `--watch` re-runs the cheapest stage that gets it there, 300 ms after a burst of saves settles:
+
+- **`--temp-load`**: every change restages `<output>/staged_extension/` in well under a second. Click **Reload** on the temporary extension in Safari → Settings → Extensions. Add it once per Safari launch.
+- **`--no-build`**: a content edit restages; a new or deleted file or a manifest edit also regenerates the Xcode project. Build and run in Xcode.
+- **a build**: every change is a full conversion and rebuild, about 20 s for a small extension. With `--install` the app is replaced, which reloads the extension in Safari; no Safari quit and no host-app window on re-runs.
+
+A failing re-run (a half-saved `manifest.json`, a blocking issue) prints the error and keeps watching. Ctrl-C exits `130`. Full rules, including what is ignored and what counts as structural, are in [[CLI Reference#watch]].
+
+A `--debug` build doesn't change the reload step: `runtime.reload()` through the RPC bridge restarts the extension with the resources Safari already read, so it can't pick up an edit (see [[CLI Reference#watch]]).
+
+---
+
 ## Live-Safari debug protocol
 
 When a converted extension misbehaves **in Safari**, the failure is usually a Safari platform quirk the shim hasn't handled, not a plain logic bug, and Safari's error surface is misleading. Follow this protocol (it is the authoritative process from the project's historical `CLAUDE.md`):

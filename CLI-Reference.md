@@ -61,12 +61,29 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 
 | Flag | Argument | Default | Description |
 |------|----------|---------|-------------|
-| `--ci` | | off | Clean-copy resources into the generated project instead of symlinking them. Use for CI / TestFlight. Default (off) **symlinks** resources so you can live-edit extension files and reload in Safari (`src/convert.ts`: `copyResources: values.ci`). |
+| `--ci` | | off | Clean-copy resources into the generated project instead of referencing the staged files in place. Use for CI / TestFlight. Default (off) the project points at `<output>/staged_extension/`, so a restage reaches the next Xcode build without regenerating the project (`src/convert.ts`: `copyResources: values.ci`). Either way the built appex carries its own copies: an edit reaches an installed app only through a rebuild. |
 | `--temp-load` | | off | Stage the extension only, no Xcode project, no build. Produces a folder + instructions for Safari 18's **Develop → Add Temporary Extension…** (`src/build/tempload.ts`). Cannot be combined with `--install` (exits `2`). |
+| `--watch` | | off | Convert, then keep watching the extension directory and re-run on every change until Ctrl-C (see [below](#watch)). Needs a single unpacked directory as input; an archive, a URL, a batch, `--analyze` or `--result` exits `2`. Not persistable. |
 | `--zip` | | off | Also emit a distributable `.zip` of the staged extension (`<AppName>_SafariExtension.zip` in the output dir). |
 | `--clean` | | off | Wipe the output directory before staging, dropping stale leftovers (`a40114e`). |
 | `--no-build` | | off (builds) | Generate the `.xcodeproj` but do **not** run `xcodebuild`. Cannot be combined with `--install` (exits `2`). |
 | `--open-xcode` | | off | Open the generated `.xcodeproj` in Xcode when done (`a40114e`). |
+
+<a id="watch"></a>
+> **`--watch`** (`src/watch.ts`). After the first conversion, viaduct watches the extension's root (the folder holding `manifest.json`) recursively, waits until changes have been quiet for 300 ms, and compares the tree with the last conversion that succeeded. Dotfiles and dot-directories (`.git`, editor swap files), `node_modules` and an output directory inside the tree are ignored. An edit to an existing file is a **content** change; a file added, removed or renamed, or any edit to `manifest.json`, is **structural**. Then it re-runs the cheapest stage that gets the change into Safari:
+>
+> | Run | Content change | Structural change | Then, in Safari |
+> |-----|----------------|-------------------|-----------------|
+> | `--temp-load` | restage | restage | Settings → Extensions → **Reload** on the temporary extension |
+> | `--no-build` | restage | restage + regenerate the Xcode project | build and run in Xcode |
+> | `--no-build --ci` | regenerate the project | regenerate the project | build and run in Xcode |
+> | a build | full conversion: rebuild | full conversion: rebuild | with `--install`, nothing: replacing the app reloads the extension |
+>
+> Staging is part of every row because the staged folder is a transformed copy of the source, never a link to it. A build rebuilds for any change because Xcode copies the staged files into the appex. A `--no-build` restage that adds a top-level entry to the staged folder regenerates the project too, since the project lists those entries one by one.
+>
+> Re-runs print what a normal run prints, framed by `↻ changed cs.js: restaging …` and `✓ Restaged in 0.4s. <what to do next>`. They never wipe the output (`--clean`), open Xcode (`--open-xcode`), quit Safari, or bring the host app forward (a reinstall launches it hidden, as with `--background-launch`). A failed re-run prints its error and `✗ Re-conversion failed; fix the error and save again. Still watching.`; the next change is compared against the last conversion that succeeded, so a structural change whose run failed is still handled when the fix is a plain edit. A failed first conversion starts the watch too, and the next change runs a full conversion. Ctrl-C or SIGTERM prints `Stopped watching.` and exits `130`, stopping a build in progress first.
+>
+> A `--debug` build does not reload itself through the RPC bridge. The bridge's `runtime.reload()` restarts the context Safari already holds with the resources it already read (WebKit's `WebExtensionContext::reload` unloads and loads the same `WebExtension` object, whose resource cache survives), and reaching the bridge from the CLI would mean `do JavaScript` into a Safari tab, which posts the token to whatever site that tab shows. Safari's own Reload button is what re-reads a temporary extension's folder.
 
 ### Signing & Install
 
@@ -155,7 +172,7 @@ viaduct reads defaults from `./viaduct.config.json` automatically if present, or
 ```
 
 - **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
-- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `watch`, `device`, `ipa`, `unsigned`) are **not** persistable.
 - **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
 - Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
 - **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.
@@ -179,8 +196,8 @@ One failing input does not abort the batch; the run exits `1` if any input faile
 |------|---------|
 | `0` | Success. Conversion completed / analysis found nothing blocking / standalone mode succeeded. |
 | `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
-| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
-| `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. |
+| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`, `--watch` with an archive or URL input, a batch, `--analyze` or `--result`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
+| `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. The only way a `--watch` run ends, unless the watcher itself fails (`1`). |
 
 ### How `--strict` / `--force` affect exit
 
@@ -220,6 +237,12 @@ Stage for Safari 18 "Add Temporary Extension…" (no Xcode, no build):
 ```bash
 viaduct ./my-extension.crx --temp-load
 # then in Safari: Develop → Add Temporary Extension… → pick the staged folder
+```
+
+Iterate on an unpacked extension: restage on every save, then hit Reload in Safari:
+
+```bash
+viaduct ./my-extension --temp-load --watch
 ```
 
 Generate the Xcode project but skip `xcodebuild` (open it yourself):

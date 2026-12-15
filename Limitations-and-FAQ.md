@@ -182,13 +182,13 @@ Use the **DNR-based** build, not the blocking-`webRequest` one. For uBlock Origi
 
 ### What's the fastest way to iterate?
 
-**`--temp-load`.** It stages the extension for Safari 18+'s **"Add Temporary Extension"** (Develop menu), **no Xcode build, no signing**, fastest edit-reload loop:
+**`--temp-load --watch`** on the unpacked folder. `--temp-load` stages the extension for Safari 18+'s **"Add Temporary Extension"** (Develop menu), **no Xcode build, no signing**; `--watch` restages it on every save, new files and manifest edits included:
 
 ```
-viaduct ./my-extension.zip --temp-load
+viaduct ./my-extension --temp-load --watch
 ```
 
-Then in Safari: Settings → Developer → enable "Allow Unsigned Extensions", then Develop → "Add Temporary Extension". See **[[Testing and Debugging]]**.
+Add the staged folder once in Safari (Settings → Developer → enable "Allow Unsigned Extensions", then Develop → "Add Temporary Extension"), then after each save click **Reload** on it in Settings → Extensions. A temporary extension is gone after a Safari quit, so add it again then. When you need the real app (native messaging, a proxy host, anything that persists), `--watch` with a build rebuilds and, with `--install`, reinstalls on every save; Safari reloads the extension when the app is replaced. See **[[Testing and Debugging]]**.
 
 ### Free vs. paid Apple account, what's the difference for persistence?
 
