@@ -1,6 +1,6 @@
 # Testing and Debugging
 
-How the converter is tested, how to run the suite, the manifest corpus behind it, and the field protocol for debugging a converted extension running live in Safari.
+How the converter is tested, how to run the suite, the manifest corpus behind it, `--test` for checking a conversion in a hidden Safari Technology Preview, and the field protocol for debugging a converted extension running live in Safari.
 
 > **The suite is committed.** `test/` used to be gitignored, back when the suite was local-only, and for a while `test/content-blocker.test.js` was the only tracked test. Once CI gated publishing on `npm test`, an ignored suite meant the gate ran whatever happened to be committed (19 of 51 files at that point), so `c0cdd48` *"Track the test suite CI already gates on"* tracked the whole directory. A fresh `git clone` gets every test file. What stays local is `reports/` (per-extension QA notes) and the real extension corpus in `test extensions/`, both gitignored.
 
@@ -261,6 +261,78 @@ Two pieces make the loop fully headless, useful when the machine is remote or th
 
 ---
 
+<a id="testing-a-conversion"></a>
+## Testing a conversion in Safari Technology Preview: `--test`
+
+The suite proves the transform; only a browser proves the extension runs. `viaduct <input> --test` does the first pass of that check without anyone clicking through Safari: after the build it loads the extension in a hidden Safari Technology Preview, opens each `--test-url` (default `https://example.com/`, repeatable) and reports:
+
+- whether the background started,
+- which `content_scripts` entries injected on each page, against the ones whose `matches`/`exclude_matches`/globs say they should (judged on the tab's final URL, after redirects),
+- uncaught errors and unhandled rejections from the background, extension pages and content scripts,
+- `console.error` calls from the extension.
+
+The run exits `1` when the background didn't start, a page didn't load or can't take content scripts at all, an expected entry didn't inject, a content-script file threw, or any extension context had an uncaught error or unhandled rejection. `console.error` calls are listed but don't fail it: extensions log expected conditions (offline, signed out) that way. `--json` prints the same verdict as one object on stdout (`ok`, `failures`, `background`, `pages[].contentScripts[]` with `expected`/`injected`/`threw`, `errors`, `consoleErrors`, `unattributedErrors`, plus `extension`, `bundleId`, `app`, `browser`).
+
+Against Dark Reader 4.9.125 (exit `0`):
+
+```
+› Testing in Safari Technology Preview 27.0 (22627.1.8.19.1), hidden …
+✓ Background started
+✓ https://example.com/: injected #0 inject/proxy.js (MAIN); #1 inject/fallback.js, inject/index.js; #2 inject/color-scheme-watcher.js
+✓ https://en.wikipedia.org/wiki/Safari_(web_browser): injected #0 inject/proxy.js (MAIN); #1 inject/fallback.js, inject/index.js; #2 inject/color-scheme-watcher.js
+› 6 uncaught error(s) with no source the extension can be blamed for (the pages' own scripts, or Safari's message-less "Script error."); not counted.
+✓ Test passed in Safari Technology Preview 27.0 (22627.1.8.19.1)
+```
+
+Against a fixture whose background and one content script throw at top level and whose other content script calls `console.error` (exit `1`):
+
+```
+› Testing in Safari Technology Preview 27.0 (22627.1.8.19.1), hidden …
+✓ Background started
+✓ https://example.com/: injected #0 content.js; #2 throws.js
+✗ https://example.com/: throws.js (content script #2) threw an uncaught error; Safari hides the message from content scripts, run it with the page's Web Inspector open to see it
+✗ Uncaught error in background: Error: smoke fixture: background threw at top level @safari-web-extension://…/background.js:2:64
+! 2 console.error call(s) from the extension (reported, not failing the test):
+    [content] smoke fixture: content script ran and logged an error
+    [background] [idpoly] GLOBAL ERROR: Error: smoke fixture: background threw at top level …
+› 5 uncaught error(s) with no source the extension can be blamed for (the pages' own scripts, or Safari's message-less "Script error."); not counted.
+✗ Test failed in Safari Technology Preview 27.0 (22627.1.8.19.1): 2 problem(s)
+```
+
+"Background started" means the background's shim answered, which it does before the extension's own code runs; a background whose code then throws still starts, and the throw is what fails the run.
+
+### How it works
+
+It is built on the `--debug` build ([ring buffer](#the-debug-build) and [RPC bridge](#the-debug-rpc-bridge)), so `--test` implies `--debug`. `wireSmokeTest` (`src/build/smoke.ts`) runs right after `transformManifest`, before viaduct wires content scripts of its own, and adds to the staged copy:
+
+- a marker at the end of each of the extension's `content_scripts` entries (`__viaduct-smoke-<i>.js`) that records the entry index: in the isolated world in a global, for a `world: "MAIN"` entry as a `data-viaduct-smoke` attribute on `<html>`, the only thing the two worlds share;
+- in front of each of the extension's isolated-world files, a marker naming the file about to run, so the `Script error.` Safari reports for that file's uncaught throw can be blamed on it ([[Safari Quirks]] E21);
+- a probe entry on `<all_urls>` that carries the polyfill and the shim, so every page has an RPC endpoint even when none of the extension's entries match it, and "the probe didn't inject" tells a page that can't take content scripts from an entry that failed;
+- the `storage` permission, without which Safari refuses the ring buffer's writes and a broken extension would come back with no errors recorded;
+- a background when the extension declares none (an MV3 worker that goes through the usual worker-to-page conversion), and in front of a `background.scripts` list, which never gets the shim ([[Runtime Shim]]), a standalone agent built from the same `debug-ring.js` and `debug-rpc.js`.
+
+The build gets bundle id `com.viaduct.test.<app>` unless `--bundle-id` is given, is team-signed (STP loads an ad-hoc build only after a manual *Allow Unsigned Extensions* each session, so no usable team exits `1` before building), and stays in the output directory. Then `runSmokeTest`:
+
+1. refuses if STP is running (its extension settings live in memory and would overwrite ours, and it may be someone's session), checked before the build and again here;
+2. registers the appex with `pluginkit -a` (no host app launch) and checks PlugInKit elected this copy, not another one with the same id;
+3. enables it in STP's `WebExtensions/Extensions.plist` (through Foundation via `osascript -l JavaScript`; the file is a binary plist with dates) with every manifest permission and `*://*/*` granted, what a user would click through in Settings;
+4. serves a harness page on `127.0.0.1` and launches STP on it with `open -g -j`, hidden and without focus. The page long-polls the CLI for RPC requests, posts them into its content script and sends the replies back, so nothing needs AppleScript. Until the probe answers it reloads the page every 8 s, in case STP loaded the page before the extension;
+5. pings the background, then for each URL has the background open a background tab, waits for `status: "complete"` (30 s), and asks the tab's top frame which markers ran (`tabs.sendMessage` to `frameId: 0`, answered by the RPC listener the shim installs in every content script), waiting up to 6 s for `document_idle` entries;
+6. waits 2 s for the ring to flush, reads it through the background (or from disk with the `--logs` reader when the background never answered), keeps the entries written since the test began and sorts them;
+7. closes its tabs, quits the STP it launched (quit Apple event, `SIGTERM` only to its own pid if that fails), removes its `Extensions.plist` entry, and unregisters the build (`pluginkit -r`, `lsregister -u`). The cleanup is synchronous and also runs from an exit handler, so Ctrl-C leaves nothing behind either. The extension's storage under STP's `WebExtensions/Default/` stays, so `viaduct --logs com.viaduct.test.<app>` can still read the full ring afterwards.
+
+Safari itself is never quit, focused or reconfigured.
+
+### What it can't tell you
+
+- The message of a content script's uncaught error. Safari hides it ([[Safari Quirks]] E21); the run names the file and the page, and the page's Web Inspector shows the message.
+- Errors in `world: "MAIN"` scripts: the ring buffer doesn't run in the page world. Whether they injected is still checked.
+- Subframes: markers are read from the top frame only.
+- Anything a page only does after user input, a popup or side panel, or a login. It is a boot check, not a functional test; drive the rest through the RPC bridge.
+- Uncaught errors the content world hears from the page's own scripts are listed under `unattributedErrors` and never fail a run, together with the rerun guard's deliberate throws ([[Safari Quirks]] E4, E20), which Safari reports as the same bare `Script error.`.
+
+---
+
 ## When each attempt costs someone a reinstall
 
 The protocol above is about finding the cause. This one is about not spending another
@@ -341,6 +413,6 @@ They were introduced in commit **`7bd822d`** *"docs: add per-extension Safari te
 ### See also
 
 - [[Runtime Shim]], `safari-compat-shim.js`, the `__C2S_DEBUG__` gate, the ring-buffer logger, and the traced sections
-- [[CLI Reference]], `--debug`, `--logs`, `--uninstall`, `--install`, `--force`, `--clean`, `--doctor`
+- [[CLI Reference]], `--debug`, `--logs`, `--test`, `--uninstall`, `--install`, `--force`, `--clean`, `--doctor`
 - [[Build and Install]], the reinstall cycle and verifying the shim reached the installed `.appex`
 - [[Architecture]], the pipeline and the build-before-`dist/` rule

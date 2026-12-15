@@ -16,6 +16,7 @@ viaduct --doctor                   # check local toolchain
 viaduct --list                     # list registered Safari Web Extensions
 viaduct --uninstall <AppName>      # remove a previously installed app
 viaduct --logs <name>              # dump a --debug build's persisted debug log
+viaduct <input> --test [--test-url <url>]…  # build, then run it in a hidden Safari Technology Preview
 ```
 
 ### What `<input>` accepts
@@ -104,8 +105,16 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | Flag | Argument | Default | Description |
 |------|----------|---------|-------------|
 | `--analyze` | | off | Analyze and report only, no conversion. Prints issues **and** previews the exact manifest rewrites the converter would apply (side-effect-free `transformManifest`). |
-| `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`** (else exit `2`). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. |
+| `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`, `--devices` or `--test`** (else exit `2`; the refusal still reads *only valid with --analyze or --devices*). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. | With `--test`, print the test result as one JSON object (see [Testing](#testing)); stdout then holds only that object, and the lines a conversion normally prints there move to stderr. A conversion that fails before the test prints `{"ok": false, "error": …}`.
 | `--report` | `<file>` |, | With `--analyze`, also write the report to `<file>`, JSON if `--json`, else Markdown. **Only valid with `--analyze`** (else exit `2`). |
+
+<a id="testing"></a>
+### Testing
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--test` | | off | After the build, run the extension in a hidden Safari Technology Preview and report what ran (`src/build/smoke.ts`): whether the background started, which `content_scripts` entries injected on each `--test-url`, the uncaught errors and unhandled rejections from extension contexts (these fail the run), and the `console.error` calls (reported, not failing). Exits `1` on any failure. The build is a `--debug` build (it rides on the ring buffer and the RPC bridge) with test markers added, signed with a team (auto-detected as with `--install`; no usable team exits `1` before building), and gets bundle id `com.viaduct.test.<app>` unless `--bundle-id` is given, so it never shares storage, enable state or an install path with a real conversion. It is registered with PlugInKit from the output directory, enabled in STP's `Extensions.plist`, and unregistered afterwards; the STP it launched is quit and its settings entry removed. Safari itself is never touched. Needs STP installed and **not running** (exit `1` otherwise, before building). Full walkthrough in [[Testing and Debugging]]. |
+| `--test-url` | `<url>` | `https://example.com/` | With `--test`, a page to open. Repeatable; pages are opened one after another in background tabs. Must be `http://` or `https://` (else exit `2`). |
 
 ### Diagnostics
 
@@ -155,7 +164,7 @@ viaduct reads defaults from `./viaduct.config.json` automatically if present, or
 ```
 
 - **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
-- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`, `test`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`, `test-url`) are **not** persistable (`test-url` is a list, and config values are strings or booleans).
 - **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
 - Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
 - **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.
@@ -178,8 +187,8 @@ One failing input does not abort the batch; the run exits `1` if any input faile
 | Code | Meaning |
 |------|---------|
 | `0` | Success. Conversion completed / analysis found nothing blocking / standalone mode succeeded. |
-| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
-| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
+| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, a `--test` that found a problem or could not run (Safari Technology Preview missing or already running, no team that can sign, a build that came out ad-hoc), or (in batch) any input failed. |
+| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`, `--test` with `--analyze`/`--no-build`/`--temp-load`/`--install`/`--no-shim`/`--platforms ios`, `--test-url` without `--test` or not `http(s)://`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
 | `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. |
 
 ### How `--strict` / `--force` affect exit
@@ -207,6 +216,12 @@ Machine-readable analysis for CI (pipe to `jq`):
 
 ```bash
 viaduct ./my-extension.zip --analyze --json | jq '.convertible'
+```
+
+Build and check the conversion in a hidden Safari Technology Preview, on two pages, with a JSON verdict for CI (STP must be closed):
+
+```bash
+viaduct ./my-extension.zip --test --test-url https://example.com/ --test-url https://github.com/ --json | jq '.ok, .failures'
 ```
 
 Strict CI gate, fail the analysis if there is any warning or error:
