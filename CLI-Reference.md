@@ -16,6 +16,7 @@ viaduct --doctor                   # check local toolchain
 viaduct --list                     # list registered Safari Web Extensions
 viaduct --uninstall <AppName>      # remove a previously installed app
 viaduct --logs <name>              # dump a --debug build's persisted debug log
+viaduct <input> --export <method>  # release archive + export for distribution
 ```
 
 ### What `<input>` accepts
@@ -29,6 +30,8 @@ viaduct --logs <name>              # dump a --debug build's persisted debug log
 | `.xpi` (zip-based) | Treated as a ZIP. |
 | Unpacked extension directory | The folder holding `manifest.json` is passed through directly (no extraction; `xattr -cr` is *not* run on your source tree). |
 | Chrome Web Store URL | e.g. `https://chromewebstore.google.com/detail/<name>/<id>` (legacy `chrome.google.com/webstore/detail/…` also works). The 32-char extension id is pulled from the URL and the `.crx` is fetched from Google's `clients2` CRX endpoint. |
+| Edge Add-ons URL | e.g. `https://microsoftedge.microsoft.com/addons/detail/<name>/<id>`. The `.crx` is fetched over https from Microsoft's extension update service. |
+| Opera add-ons URL | e.g. `https://addons.opera.com/en/extensions/details/<name>/`. The `.crx` is fetched from `addons.opera.com/extensions/download/<name>/`. |
 | Direct `.crx` / `.zip` download URL | `http(s)` link to the package itself; downloaded and detected by magic bytes. |
 
 **Magic-byte detection.** Archive type is sniffed from the file's leading bytes (`Cr24` → CRX, `PK\x03\x04` → ZIP), *not* from the file extension, so a CRX renamed to `.zip`, or a zip-based `.xpi`, still converts. The suffix is only a fallback when the bytes are inconclusive. (Verified in `src/input/extract.ts` `sniffArchiveKind` / `extractExtension`, and `src/input/download.ts` `inferKind` for downloads.)
@@ -61,12 +64,29 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 
 | Flag | Argument | Default | Description |
 |------|----------|---------|-------------|
-| `--ci` | | off | Clean-copy resources into the generated project instead of symlinking them. Use for CI / TestFlight. Default (off) **symlinks** resources so you can live-edit extension files and reload in Safari (`src/convert.ts`: `copyResources: values.ci`). |
+| `--ci` | | off | Clean-copy resources into the generated project instead of referencing the staged files in place. Use for CI / TestFlight. Default (off) the project points at `<output>/staged_extension/`, so a restage reaches the next Xcode build without regenerating the project (`src/convert.ts`: `copyResources: values.ci || archiveMode`). Either way the built appex carries its own copies: an edit reaches an installed app only through a rebuild. `--archive` and `--export` always copy. |
 | `--temp-load` | | off | Stage the extension only, no Xcode project, no build. Produces a folder + instructions for Safari 18's **Develop → Add Temporary Extension…** (`src/build/tempload.ts`). Cannot be combined with `--install` (exits `2`). |
+| `--watch` | | off | Convert, then keep watching the extension directory and re-run on every change until Ctrl-C (see [below](#watch)). Needs a single unpacked directory as input; an archive, a URL, a batch, `--analyze` or `--result` exits `2`. Not persistable. |
 | `--zip` | | off | Also emit a distributable `.zip` of the staged extension (`<AppName>_SafariExtension.zip` in the output dir). |
 | `--clean` | | off | Wipe the output directory before staging, dropping stale leftovers (`a40114e`). It leaves `<AppName>/`, the Xcode project, which the packager replaces anyway and whose files of yours the run carries over, and `viaduct-backups/`. Delete those yourself to start from nothing. |
 | `--no-build` | | off (builds) | Generate the `.xcodeproj` but do **not** run `xcodebuild`. Cannot be combined with `--install` (exits `2`). |
 | `--open-xcode` | | off | Open the generated `.xcodeproj` in Xcode when done (`a40114e`). |
+
+<a id="watch"></a>
+> **`--watch`** (`src/watch.ts`). After the first conversion, viaduct watches the extension's root (the folder holding `manifest.json`) recursively, waits until changes have been quiet for 300 ms, and compares the tree with the last conversion that succeeded. Dotfiles and dot-directories (`.git`, editor swap files), `node_modules` and an output directory inside the tree are ignored. An edit to an existing file is a **content** change; a file added, removed or renamed, or any edit to `manifest.json`, is **structural**. Then it re-runs the cheapest stage that gets the change into Safari:
+>
+> | Run | Content change | Structural change | Then, in Safari |
+> |-----|----------------|-------------------|-----------------|
+> | `--temp-load` | restage | restage | Settings → Extensions → **Reload** on the temporary extension |
+> | `--no-build` | restage | restage + regenerate the Xcode project | build and run in Xcode |
+> | `--no-build --ci` | regenerate the project | regenerate the project | build and run in Xcode |
+> | a build | full conversion: rebuild | full conversion: rebuild | with `--install`, nothing: replacing the app reloads the extension |
+>
+> Staging is part of every row because the staged folder is a transformed copy of the source, never a link to it. A build rebuilds for any change because Xcode copies the staged files into the appex. A `--no-build` restage that adds a top-level entry to the staged folder regenerates the project too, since the project lists those entries one by one.
+>
+> Re-runs print what a normal run prints, framed by `↻ changed cs.js: restaging …` and `✓ Restaged in 0.4s. <what to do next>`. They never wipe the output (`--clean`), open Xcode (`--open-xcode`), quit Safari, or bring the host app forward (a reinstall launches it hidden, as with `--background-launch`). A failed re-run prints its error and `✗ Re-conversion failed; fix the error and save again. Still watching.`; the next change is compared against the last conversion that succeeded, so a structural change whose run failed is still handled when the fix is a plain edit. A failed first conversion starts the watch too, and the next change runs a full conversion. Ctrl-C or SIGTERM prints `Stopped watching.` and exits `130`, stopping a build in progress first.
+>
+> A `--debug` build does not reload itself through the RPC bridge. The bridge's `runtime.reload()` restarts the context Safari already holds with the resources it already read (WebKit's `WebExtensionContext::reload` unloads and loads the same `WebExtension` object, whose resource cache survives), and reaching the bridge from the CLI would mean `do JavaScript` into a Safari tab, which posts the token to whatever site that tab shows. Safari's own Reload button is what re-reads a temporary extension's folder.
 
 ### Signing & Install
 
@@ -83,6 +103,18 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | `--ipa` | `<file.ipa>` | none | With `--platforms ios`: write a development-signed `.ipa` (a zip of `Payload/<App>.app`) instead of installing. Its own flag rather than `-o ….ipa`, because `-o` names the directory that holds the Xcode project, the staged extension and the report, and config files persist it. Must end in `.ipa`; rejects `--install`, `--no-build`, `--temp-load` and batch runs (exit `2`). Not persistable. |
 | `--unsigned` | | off | With `--ipa`: build with code signing off (`CODE_SIGNING_ALLOWED=NO`), for an `.ipa` you sign with your own tooling. No device installs it as it is, so it is never the default and needs this flag. Rejects `--team` and `--device` (exit `2`); a `team` from a config file is dropped with a warning instead. Not persistable. |
 | `--result` | `<file>` | none | With `--platforms ios --install`: write the outcome of the install to `<file>` as one JSON object, however the run ends. Success: `{ok: true, bundleId, version, teamId, account, profileExpires, device}`, where `version` is the manifest version, `account` is `free` (7-day profile) or `paid`, and `profileExpires` is ISO 8601 (`teamId`, `account` and `profileExpires` are `null` when the profile can't be read). Failure: `{ok: false, errorKind, error, device}`, with `errorKind` one of `locked`, `unreachable`, `developerModeOff`, `appLimit`, `signing`, `build`, `other`. See [[Build and Install]]. Without `--platforms ios --install` exit `2`; in a batch exit `2`. Not persistable. |
+
+### Distribution
+
+Build a release archive and export it for the App Store, TestFlight or Developer ID, in place of the dev build (`6dd9d54`). How it works, what App Store Connect checks and which certificates each method needs: [[Build and Install]] → Distribution.
+
+| Flag | Argument | Default | Description |
+|------|----------|---------|-------------|
+| `--archive` | | off | Build a team-signed release `.xcarchive` per `--platforms` target: `<output>/<AppName>-macOS.xcarchive` and/or `<AppName>-iOS.xcarchive`. Needs a team: `--team`, or detected when `--team` is omitted; none found exits `1`, with no ad-hoc fallback. Carries the manifest version as `CFBundleShortVersionString`, copies resources as `--ci` does, and adds the Mac app's `LSApplicationCategoryType`. Rejects `--install`, `--temp-load`, `--no-build`, `--unsigned`, `--ipa`, `--device` and `--watch` (exit `2`). Prints `  Archive: <path>` per platform. |
+| `--export` | `app-store` \| `testflight` \| `developer-id` \| `development` | none | Archive (implies `--archive`), then `xcodebuild -exportArchive` with a generated `ExportOptions.plist` (automatic signing, the team, `destination export`) into `<output>/<AppName>-<platform>-<method>/`: `.pkg` (macOS App Store/TestFlight), `.ipa` (iOS) or `.app`. `testflight` is an App Store Connect build for internal testers only. `developer-id` is macOS only (`--platforms ios`/`all` exit `2`) and is not notarized. A `--debug` build exported for anything but `development` exits `2`. Prints `  Export:  <path>`. A failed export keeps the archive and exits `1`. |
+| `--upload` | | off | With `--export app-store` or `testflight`: `destination upload`, sending the build to App Store Connect with the Apple account signed in to Xcode instead of writing it locally. Any other method, or no `--export`, exits `2`. Prints `  Uploaded: App Store Connect (<macOS\|iOS>)`. |
+| `--build-number` | `<n>` | Unix time | With `--archive`/`--export`: `CFBundleVersion`, 1 to 3 dot-separated numbers (else exit `2`). App Store Connect refuses a build number it has already seen for a version. Not persistable: a fixed one fails the second upload. |
+| `--app-category` | `<c>` | `productivity` | With `--archive`/`--export`: the Mac app's `LSApplicationCategoryType`, as a short name (`utilities`, `developer-tools`) or the full UTI (`public.app-category.utilities`); anything else exits `2`. |
 
 > **README discrepancy:** the README shows `--team [<id>]` (bracketed optional argument). In `cli.ts`, `team` is `{ type: "string" }`, the value is **not** optional at the parser level: `--team` must be followed by a value (`auto` or a team id). "Plain `--install` auto-detects" is achieved by *omitting* `--team`, not by a bare `--team`. The README also says auto-detection reads the team from "a provisioning profile". `detectXcodeTeam` never takes a team from a profile alone: only Xcode's accounts and the keychain's signing certificates nominate a team, and the profiles only pick between those.
 
@@ -106,6 +138,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | `--analyze` | | off | Analyze and report only, no conversion. Prints issues **and** previews the exact manifest rewrites the converter would apply (side-effect-free `transformManifest`). |
 | `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`** (else exit `2`). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. |
 | `--report` | `<file>` |, | With `--analyze`, also write the report to `<file>`, JSON if `--json`, else Markdown. **Only valid with `--analyze`** (else exit `2`). |
+| `--baseline` | `<file>` |, | With `--analyze`, compare against an earlier `--analyze --json` report and gate the exit code only on issues it doesn't list. Issues match on category + message + file, never the line, so an issue that only moved is still known. Output tags each issue `[new]` or `[baseline]`, lists the ones fixed since, and the JSON gains `new` per issue plus a `baseline` object (see [[Analyzer]]). **Only valid with `--analyze`** and a single input (else exit `2`); a missing or malformed baseline also exits `2`. Used by the [[GitHub Action]]. |
 
 ### Diagnostics
 
@@ -155,7 +188,7 @@ viaduct reads defaults from `./viaduct.config.json` automatically if present, or
 ```
 
 - **Precedence:** a flag the user typed on the CLI always wins; config fills the rest. (Provenance is detected by scanning `argv`, including the `-o` short alias for `--output`.)
-- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `device`, `ipa`, `unsigned`) are **not** persistable.
+- **Allowed keys** (`CONFIG_KEYS`): `output`, `bundle-id`, `app-name`, `min-safari`, `platforms`, `ci`, `zip`, `no-build`, `open-xcode`, `install`, `install-dir`, `no-safari-restart`, `background-launch`, `team`, `no-shim`, `no-oauth-bridge`, `keep-module`, `panel-query`, `page-script`, `force`, `strict`, `verify`, `clean`, `debug`, `archive`, `export`, `upload`, `app-category`. One-shot/meta flags (`analyze`, `doctor`, `list`, `version`, `json`, `report`, `baseline`, `config`, `help`, `quiet`, `verbose`, `uninstall`, `logs`, `temp-load`, `watch`, `device`, `ipa`, `unsigned`, `build-number`) are **not** persistable.
 - **Type-checked:** boolean keys must be a real `true`/`false`, a string like `"false"` is rejected (it would be truthy in JS and silently flip the flag on). Unknown keys warn and are skipped.
 - Config-supplied values are overlaid *before* validation, so a config `bundle-id`/`team`/`min-safari` is validated exactly like a CLI one.
 - **Batch:** per-extension keys (`output`, `app-name`, `bundle-id`) from config are dropped with a note for batch runs.
@@ -167,6 +200,7 @@ Passing multiple positionals converts each independently (`33e9bce`). Single-fil
 
 - `--output` (one directory can't hold several extensions, omit it; each gets its default `./<App>_Safari`)
 - `--report` (names a single file)
+- `--baseline` (describes one extension)
 - `--json` (emits one object per extension → not parseable as one stream; run one at a time)
 - `--app-name` / `--bundle-id` (apply to one extension)
 - `--ipa` (names a single file)
@@ -178,9 +212,9 @@ One failing input does not abort the batch; the run exits `1` if any input faile
 | Code | Meaning |
 |------|---------|
 | `0` | Success. Conversion completed / analysis found nothing blocking / standalone mode succeeded. |
-| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues, an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build with no team that can sign, no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
-| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
-| `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. |
+| `1` | Runtime failure or blocking result: conversion didn't complete, an input that doesn't exist or couldn't be downloaded, a blocking issue count `> 0` without `--force`, `--analyze` found blocking issues (with `--baseline`, new ones), an install/verify the user requested didn't land, a team that reached `xcodebuild` but produced an ad-hoc (or wrong-team, or unsigned) bundle, `--doctor` failed a check, `--uninstall` or `--logs` failed (including an empty name), an iOS device build or `--archive` with no team that can sign, an archive that failed or an `--export`/`--upload` that failed (the archive is kept), no usable iPhone or iPad (or several) for `--install`, a device with Developer Mode off for `--install`, a device install or on-device `--verify` that failed, or (in batch) any input failed. |
+| `2` | Usage error: unknown/invalid flag, invalid `--platforms`/`--bundle-id`/`--min-safari`/`--team`, a `--browser` other than `safari`, illegal flag combination (`--install` with `--no-build`/`--temp-load`, `--verify` without `--install`, `--debug` with `--no-shim`, `--json` without `--analyze` or `--devices`, `--report` or `--baseline` without `--analyze`, `--result` without `--platforms ios --install` or in a batch, `--devices` with an input or another option, `--ipa`/`--device`/`--unsigned` without `--platforms ios`, `--ipa` with `--install` or a path not ending in `.ipa`, `--device` without `--install`/`--ipa`, `--unsigned` without `--ipa` or with `--team`/`--device`, `--watch` with an archive or URL input, a batch, `--analyze` or `--result`, `--archive`/`--export` with `--install`/`--temp-load`/`--no-build`/`--unsigned`/`--ipa`/`--device`/`--watch`, an unknown `--export` method, `--upload` without `--export app-store`/`testflight`, `--export developer-id` for iOS, `--debug` with an `app-store`/`testflight`/`developer-id` export, an invalid `--build-number`/`--app-category` or either without an archive), missing `<input>`, a bad `--config`/batch flag. An unknown flag or a missing `<input>` also prints the help text. |
+| `130` | Interrupted (SIGINT/SIGTERM); routed through cleanup. A running `xcodebuild` or `devicectl` gets the same signal first (its whole process group), and the run exits once it has stopped. The only way a `--watch` run ends, unless the watcher itself fails (`1`). |
 
 ### How `--strict` / `--force` affect exit
 
@@ -188,6 +222,7 @@ The blocking count comes from `countBlocking(issues, strict)`, issues with `seve
 
 - **Convert path** (`src/convert.ts`): if blocking `> 0` and **not** `--force`, it prints `"<n> blocking … Re-run with --force to convert anyway."` and the run exits `1`. `--force` proceeds regardless. `--strict` widens what counts as blocking.
 - **Analyze path** (`--analyze`): returns `1` when the blocking count is `> 0`, else `0`. Because auto-fixed issues are excluded, `--analyze` and a real convert agree on the verdict. With `--strict`, `--analyze` exits `1` if **any** warning or error is present. The analyze exit code was fixed in `146b6ca` (and `process.exitCode` is set rather than calling `process.exit()` so a piped `--json` payload isn't truncated).
+- **Analyze with `--baseline`**: the same `countBlocking(…, strict)`, but over the issues the baseline doesn't list. A known error doesn't fail the run; a new one does. With `--strict` a new warning fails it too, a known one doesn't. `--force` doesn't change the analyze exit code, with or without a baseline. The JSON `blocking` and `convertible` still describe the whole extension (what a convert would do); the gate count is `baseline.blocking`.
 
 ## Common recipes
 
@@ -215,11 +250,24 @@ Strict CI gate, fail the analysis if there is any warning or error:
 viaduct ./my-extension.zip --analyze --strict
 ```
 
+Fail only on issues introduced since a saved report (the [[GitHub Action]] does this on every pull request):
+
+```bash
+viaduct ./my-extension --analyze --json --report viaduct-baseline.json   # once, commit the file
+viaduct ./my-extension --analyze --baseline viaduct-baseline.json        # exits 1 only on new blocking issues
+```
+
 Stage for Safari 18 "Add Temporary Extension…" (no Xcode, no build):
 
 ```bash
 viaduct ./my-extension.crx --temp-load
 # then in Safari: Develop → Add Temporary Extension… → pick the staged folder
+```
+
+Iterate on an unpacked extension: restage on every save, then hit Reload in Safari:
+
+```bash
+viaduct ./my-extension --temp-load --watch
 ```
 
 Generate the Xcode project but skip `xcodebuild` (open it yourself):
@@ -240,6 +288,13 @@ CI / TestFlight-safe build (clean-copy resources instead of symlinking):
 
 ```bash
 viaduct ./my-extension.zip --ci
+```
+
+Archive for distribution and upload to TestFlight (internal testers), with an explicit build number:
+
+```bash
+viaduct ./my-extension --export testflight --upload --build-number 42
+# --export developer-id for a Mac app you hand out yourself (notarize it afterwards)
 ```
 
 Build, sign with an auto-detected Apple team, and install to Safari (persists across restarts):
@@ -293,6 +348,7 @@ viaduct --list
 
 - [[Conversion Pipeline]], how an input becomes a staged/built Safari extension.
 - [[Analyzer]], the issue checks behind `--analyze` and the blocking-vs-warning model.
+- [[GitHub Action]], `--analyze --baseline` on every pull request.
 - [[Build and Install]], Xcode project generation, signing, and Safari registration (`--install`, `--team`, `--verify`).
 - [[Runtime Shim]], the compatibility shim injected unless `--no-shim`.
 - [[Limitations and FAQ]], Safari-specific constraints (e.g. the 4-shortcut `commands` cap `d3fcb9a`, stripped permission tokens `774d0a8`).

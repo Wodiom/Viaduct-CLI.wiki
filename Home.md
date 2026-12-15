@@ -69,6 +69,7 @@ The two hardest problems are handled by dedicated subsystems: the **[[Runtime Sh
 ### Use it
 - **[[CLI Reference]]**: every flag, default, standalone mode, exit code, and recipe.
 - **[[Build and Install]]**: Xcode packaging, ad-hoc vs team signing, install/uninstall/verify, temp-load.
+- **[[GitHub Action]]**: check an extension's Safari compatibility on every pull request, failing only on new issues.
 - **[[Tested Extensions]]**: which extensions have been converted and used in Safari, and what happened.
 - **[[Limitations and FAQ]]**: what conversion *can't* fix (platform limits, not bugs) + troubleshooting.
 

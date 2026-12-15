@@ -55,8 +55,8 @@ Every function named below is called in `convert.ts`. Each stage links to its de
 
    These edit the source in place because the runtime shim can't touch frozen/exotic Safari slots. See [[Input Handling]].
 
-9. **Derive proxy hosts**: `deriveProxyHosts` (`runtime/shim.ts`).
-   Computes the backend-host allowlist once, shared by both the shim (next) and the Swift native handler (later); `transformManifest` deep-clones its input so the value stays valid at both points. See [[Runtime Shim]].
+9. **Derive proxy hosts**: `deriveProxyHosts` (`runtime/shim.ts`), plus `collectStaticHeaderRules` (`manifest/dnr.ts`).
+   Computes the backend-host allowlist once, shared by both the shim (next) and the Swift native handler (later); `transformManifest` deep-clones its input so the value stays valid at both points. The static rulesets' `modifyHeaders` rules that can apply to the extension's own requests are read here too, before stage 12 drops them: they go into the shim (next), and the hosts they set a forbidden header for join the allowlist ([[Safari Quirks]] D1a). See [[Runtime Shim]].
 
 10. **Write + inject the compatibility shim**: `writePolyfill`, `writeShim`, `injectShimIntoHtmlPages` (`runtime/shim.ts`).
     Bundles `webextension-polyfill` (gives `browser.*` promises), writes `safari-compat-shim.js` (configured with the Chrome origin, proxy hosts, CDP flag, the side-panel query from `derivePanelWindowQuery` or `--panel-query`, and whether the source worker handled `fetch` per `backgroundHandlesFetch`), and injects both into every extension HTML page. With `--debug`, the shim also gets the debug ring buffer and the token-gated RPC bridge, and the token is written to `debug-rpc.token` in the output dir (`9d1a3f7`). **Ordering invariant:** the shim is written *here*, before the manifest transform, because `transformManifest` **prepends `shimFile` to every content script**: so the file must exist and its path be known first. **`--no-shim` skips this entire stage** (`generateShim` is `!--no-shim`). See [[Runtime Shim]].
@@ -71,7 +71,7 @@ Every function named below is called in `convert.ts`. Each stage links to its de
     Runs right after `transformManifest` because it needs the finalized `content_scripts` list. Demotes each top-level `const`/`let` to `var` in the files an isolated-world content-script entry references, so Safari's second evaluation of a `document_end`/`all_frames` group into a shared world (about:blank/srcdoc subframes) doesn't throw *"Can't create duplicate variable"* and kill the group. `world:"MAIN"` and non-content-script files are untouched. See [[Input Handling]] / [[Safari Quirks]] (E4).
 
 12. **Neutralize DNR header rules**: `applyDnr` (`manifest/dnr.ts`).
-    Rewrites/neutralizes `declarativeNetRequest` rules Safari can't honor (e.g. unsupported header modifications), emitting warnings. See [[Manifest Transform]].
+    Rewrites/neutralizes `declarativeNetRequest` rules Safari can't honor (e.g. unsupported header modifications), emitting warnings; the header-rule note counts how many still apply to the extension's own requests through the shim (stage 9) and how many are inert. See [[Manifest Transform]].
 
 13. **Wire the OAuth bridge**: `applyOAuthBridge` (`runtime/oauth-bridge.ts`).
     Injects the identity polyfill and page-bridge scripts and web-accessible-resource entries so a Chrome↔Safari `chrome.identity` OAuth handshake works, baking in the **real Chrome id from stage 3**. **`--no-oauth-bridge` skips it** (guarded by `opts.oauthBridge !== false`). See [[OAuth Bridge]].

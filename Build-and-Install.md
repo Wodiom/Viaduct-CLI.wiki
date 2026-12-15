@@ -12,6 +12,7 @@ The build-and-install subsystem is the back half of the pipeline: it takes the s
 | `src/build/xcproj.ts` | Reads and edits the generated project in either format, the `project.pbxproj` plist or Xcode 27's JSON `project.xcproj` ([Two project formats](#two-project-formats)) |
 | `src/build/appicon.ts` | Icon Composer `AppIcon.icon` so the app icon follows the system appearance ([App icon](#app-icon-follows-the-system-appearance)) |
 | `src/build/developer-files.ts` | `ViaductNativeHooks.swift`, and carrying the developer's files and their targets into the project a re-run regenerates ([Your own native code](#your-own-native-code)) |
+| `src/build/archive.ts` | `--archive` / `--export` / `--upload`: release `.xcarchive`, `xcodebuild -exportArchive`, App Store Connect upload ([Distribution](#distribution-archive-export-upload)) |
 
 ---
 
@@ -60,7 +61,7 @@ The packager writes a host app target plus a Safari-extension `.appex` target in
 
 With `--force` (always passed) the packager **deletes `<output>/<appName>/` outright** before writing the new project. Everything in it goes, including files a developer added and their target membership; a re-run into the same output dir is only safe because viaduct carries those files over itself ([below](#your-own-native-code)).
 
-**Resource copy vs. symlink.** `--copy-resources` is passed only when `opts.copyResources` is set. The CLI wires that to `--ci` (`copyResources: values.ci`, `src/cli.ts`); the default is `false`, which leaves the packager to **symlink** the staged resources for a fast dev loop. `--ci` clean-copies them into the project instead, which is what you want for a CI or TestFlight-safe archive.
+**Resource copy vs. symlink.** `--copy-resources` is passed only when `opts.copyResources` is set. The CLI wires that to `--ci` (`copyResources: values.ci || archiveMode`, `src/cli.ts`, so `--archive` and `--export` copy too); the default is `false`, which leaves the project **referencing the staged files in place** (`path = ../../staged_extension/<entry>` for each top-level entry), so a restage reaches the next build without regenerating the project. `--ci` clean-copies them into the project instead, which is what you want for a CI or TestFlight-safe archive. Neither is a live link into Safari: Xcode copies the resources into the `.appex` at build time, so an installed app sees an edit only after a rebuild (checked on a built appex: `Contents/Resources/*.js` are regular files). `--watch` automates that loop ([[CLI Reference]]).
 
 ---
 
@@ -296,6 +297,78 @@ On failure, `classifyIosError()` (`src/build/ios-result.ts`) turns what stopped 
 
 ---
 
+## Distribution: archive, export, upload
+
+A converted extension that you ship to other people goes out as an archive, the same `.xcarchive` Xcode's **Product → Archive** makes, re-signed for one distribution method. `--archive`, `--export <method>` and `--upload` do that from the command line (`6dd9d54`), so porting your own extension to the App Store or TestFlight no longer needs a trip through Xcode's Organizer.
+
+```bash
+viaduct ./my-extension --archive                              # <out>/<App>-macOS.xcarchive
+viaduct ./my-extension --export developer-id                  # + <out>/<App>-macOS-developer-id/<App>.app
+viaduct ./my-extension --platforms all --export app-store     # macOS .pkg and iOS .ipa for App Store Connect
+viaduct ./my-extension --export testflight --upload --build-number 42
+```
+
+### Archiving
+
+`archiveAndExport()` (`src/build/archive.ts`) runs in place of the dev build, after every project patch. For each platform `--platforms` names (`macos`, `ios`, or both for `all`) it runs
+
+```
+xcodebuild -project … -scheme … -configuration Release -destination generic/platform=<macOS|iOS>
+  -archivePath … -allowProvisioningUpdates CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=<team>
+  CODE_SIGN_IDENTITY="Apple Development" archive
+```
+
+in a temp dir and then moves the result to `<output>/<AppName>-macOS.xcarchive` or `<output>/<AppName>-iOS.xcarchive`. The temp dir is for the same reason the dev build uses one: archiving and exporting both sign, and a file-provider volume such as `~/Desktop` stamps fresh bundles with xattrs `codesign` rejects. `verifyBuiltBundleId` then checks the archived app, as it does a dev build.
+
+- **A team is required.** Nothing distributes an ad-hoc app, so there is no ad-hoc fallback: the team comes from `--team`, or is detected as for `--install` when `--team` is omitted, and with none found the run exits `1` before converting.
+- **Resources are copied**, as with `--ci`, so the project an archive came from holds its own files rather than references into `staged_extension/`, which the next conversion into the same output dir replaces.
+- **Version.** A dev build stamps a throwaway `1.0.<n>` so Safari reloads its files (see [Signing modes](#signing-modes)). An archive carries the extension's own version instead, since App Store Connect shows it and orders releases by it: `MARKETING_VERSION` is the manifest `version` after `transformManifest` cut it to Apple's limits (three parts, each ≤ 65535, so `0.0.3.3` becomes `0.0.3`), and `CURRENT_PROJECT_VERSION` is `--build-number`, or the current Unix time when it is omitted. App Store Connect refuses a build number it has already seen for a version, and two Chrome releases that differ only in their fourth part become the same Apple version, so the build number is what tells them apart; the Unix time only grows. `--build-number` is not a config-file key for the same reason: a fixed one fails the second upload.
+- **Cancel** works as for any build: `xcodebuild` runs through `runXcodebuild` / `runKillable`, so `SIGTERM` stops its process group, the temp dir goes with it, and the run exits `130` (`test/cancel-stops-archive.test.js`).
+
+### What App Store Connect checks that the packager's project lacks
+
+- **App category (Mac).** App Store Connect rejects a Mac app whose `Info.plist` has no `LSApplicationCategoryType`, and the packager's project sets none. `setAppCategory()` adds `INFOPLIST_KEY_LSApplicationCategoryType` to the Mac app target, the one build-settings block with `INFOPLIST_KEY_NSPrincipalClass = NSApplication` (never the appex or the iOS app), in both project formats. It defaults to `public.app-category.productivity`; `--app-category utilities` or the full UTI picks another. This is only the Finder/App Store hint; the listing's category is still chosen in App Store Connect.
+- **App Sandbox (Mac).** The Mac App Store takes sandboxed apps only. A conversion that uses native messaging unsandboxes the container app so its broker can launch the native host ([above](#native-messaging-handler-cors-proxy-and-downloads-writer)), so `storeProblems()` reads the archived app's entitlements (`codesign -d --entitlements - --xml`) and warns before any export but `developer-id` and `development`, pointing at `--export developer-id`. A category that is still missing (a project with no recognizable Mac app target) is warned about the same way. Checked live: a Claude in Chrome archive gets the warning, ColorPick's doesn't.
+- **App icon (iOS).** App Store Connect refuses a large icon with transparency. The packager's `universal-icon-1024@1x.png` is RGBA, but every pixel of its white plate is opaque, and `actool` compiles it as `Opaque: true` in `Assets.car` (compared with an alpha-stripped copy: identical renditions). On Xcode 26+ the app's `AppIcon.icon` replaces it anyway, and an iOS archive's `Assets.car` lists every 1024px `AppIcon` rendition as opaque. Nothing to patch.
+- **Not set by viaduct:** `ITSAppUsesNonExemptEncryption` (export compliance is your legal answer; App Store Connect asks for every build without it), and everything that lives in App Store Connect rather than the build: the app record, screenshots, description, privacy answers. An upload needs the app record to exist with the same bundle id first.
+
+### Exporting
+
+`--export <method>` (it implies `--archive`) writes an `ExportOptions.plist` with `exportOptionsPlist()` and runs `xcodebuild -exportArchive -archivePath … -exportPath … -exportOptionsPlist … -allowProvisioningUpdates`. Signing is automatic: the archive is development-signed and the export re-signs it for the method, letting Xcode create the distribution profiles it needs.
+
+| `--export` | `method` (Xcode ≥ 15.3 / older) | Extra keys | Product in `<out>/<App>-<platform>-<method>/` |
+|---|---|---|---|
+| `app-store` | `app-store-connect` / `app-store` | `manageAppVersionAndBuildNumber = false` | macOS `<App>.pkg`, iOS `<App>.ipa` |
+| `testflight` | `app-store-connect` / `app-store` | the same, plus `testFlightInternalTestingOnly = true` | macOS `<App>.pkg`, iOS `<App>.ipa` |
+| `developer-id` | `developer-id` | | `<App>.app` (macOS only) |
+| `development` | `debugging` / `development` | | macOS `<App>.app`, iOS `<App>.ipa` |
+
+Every plist also carries `teamID`, `signingStyle = automatic` and `destination = export`, or `upload` with `--upload`. Xcode 15.3 renamed the methods and warns on the old names, so `exportMethodName()` picks by `xcodebuild -version`. `manageAppVersionAndBuildNumber` is off because Xcode would otherwise rewrite the build number during an upload, and the archive would no longer match what was uploaded. `testflight` is an App Store Connect build that only internal testers can install; it can never go to external testing or App Review, which is the reason to choose it over `app-store`. The export folder also keeps xcodebuild's `ExportOptions.plist`, `DistributionSummary.plist` and `Packaging.log`.
+
+`--upload` (`app-store` and `testflight` only) uploads to App Store Connect with the Apple account signed in to Xcode; nothing is written locally. The build appears in App Store Connect → TestFlight once Apple has processed it.
+
+**Developer ID is not notarized.** The exported app is signed with the Developer ID Application certificate and the hardened runtime, and Gatekeeper rejects it (`spctl`: "Unnotarized Developer ID") until you notarize and staple it: zip the app, `xcrun notarytool submit <zip> --keychain-profile <profile> --wait`, `xcrun stapler staple <App>.app`. viaduct does not notarize.
+
+**Certificates.** `development` signs with Apple Development, `developer-id` with Developer ID Application, `app-store` and `testflight` with Apple Distribution (plus Mac Installer Distribution for the macOS `.pkg`). Only the team's Account Holder or an Admin can create the distribution and Developer ID certificates; with that role `-allowProvisioningUpdates` lets Xcode create cloud-managed ones on its own. Without one the export fails with xcodebuild's own error, for example `error: exportArchive No signing certificate "Mac Installer Distribution" found` (an `app-store` export on a team with no distribution certificate), followed by one `✗` line naming the certificate and where to create it: Xcode → Settings → Accounts → Manage Certificates → +. A missing account and a missing App Store Connect app record get their own hint.
+
+### Output and failures
+
+Progress lines are `✓ Archive → <path>`, `✓ Exported (<method>) → <path>` and `✓ Uploaded the <macOS|iOS> build to App Store Connect`; the closing block on stdout has one line per artifact:
+
+```
+  Archive: <out>/<App>-macOS.xcarchive
+  Export:  <out>/<App>-macOS-development/<App>.app
+  Uploaded: App Store Connect (macOS)
+```
+
+`Export:` names the `.app`, `.pkg` or `.ipa`, or the folder when it holds none of them. The run does not use `--result`: that file describes an install on an iPhone or iPad for the Viaduct app, and an archive is not one.
+
+A failed archive exits `1`, with the signing fix when xcodebuild failed for a [signing reason](#signing-modes). A failed export or upload keeps the archive (it still prints `Archive:`, and Xcode's Organizer can distribute it), prints the `✗` line, and exits `1`.
+
+Verified live on Xcode 27.2 with team `V8K8L3ZSD5` and ColorPick: the macOS archive passes `codesign --verify --deep --strict`, carries `0.0.3 (<build>)` and the category, and its Info.plist names the team; `--export development` produced an Apple Development-signed app; `--export developer-id` produced a Developer ID-signed app with the hardened runtime; `--platforms ios --archive` produced a signed iOS archive. App Store and TestFlight exports and uploads were not run, since they would have created a distribution certificate on the team; the missing-certificate error above came from running that export without `-allowProvisioningUpdates`, which cannot create anything.
+
+---
+
 ## Temp-load
 
 `writeTempLoadInstructions(stagedDir)` (`tempload.ts`) backs `--temp-load`: it **stages only**: no Xcode project, no build, no signing, and drops a `SAFARI_LOAD_INSTRUCTIONS.md` next to (not inside) the staged dir, so the doc doesn't pollute the folder Safari loads or a `--zip` archive. This targets Safari 18's Develop → **"Add Temporary Extension…"**, which loads an unpacked extension folder directly.
@@ -306,7 +379,7 @@ It's the **fastest iteration loop**: no compile at all, with one catch: temporar
 
 ### See also
 - [[Conversion Pipeline]], produces the staged payload this subsystem packages
-- [[CLI Reference]], `--install`, `--team`, `--verify`, `--device`, `--ipa`, `--unsigned`, `--temp-load`, `--uninstall`, `--install-dir`, `--no-safari-restart`, `--ci`
+- [[CLI Reference]], `--install`, `--team`, `--verify`, `--device`, `--ipa`, `--unsigned`, `--archive`, `--export`, `--upload`, `--build-number`, `--app-category`, `--temp-load`, `--uninstall`, `--install-dir`, `--no-safari-restart`, `--ci`
 - [[Runtime Shim]], the browser side of the native HTTP/CORS proxy
 - [[Testing and Debugging]], the reinstall cycle and stale-cache pitfalls
 - [[Limitations and FAQ]], signing expiry and unsigned-toggle resets

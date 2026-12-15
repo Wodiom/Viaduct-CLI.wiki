@@ -29,6 +29,7 @@ Source is grouped **by pipeline concern**: five folders (`input/`, `manifest/`, 
 src/
 ├── cli.ts            entry point — arg/config parsing, subcommands, calls convert()
 ├── convert.ts        the orchestrator — runs the whole pipeline in order
+├── watch.ts          --watch: watch the source dir, classify changes, re-run convert()
 ├── types.ts          Manifest, Issue, ConvertOptions, ConvertResult, Platforms, Severity
 ├── util.ts           run() (child_process), logging (info/ok/warn/fail), moveBundle, commandExists
 ├── paths.ts          single source of truth for bundled-asset dirs (templates/, runtime/)
@@ -75,6 +76,7 @@ src/
 | --- | --- |
 | `cli.ts` | Entry point (`#!/usr/bin/env node`). Parses argv with `node:util` `parseArgs`, overlays an optional `viaduct.config.json`, validates bundle-id / Safari-version / team-id, dispatches the meta subcommands (`--analyze`, `--doctor`, `--list`, `--uninstall`, `--logs`, `--version`), handles batch runs, calls `convert()` per input, and afterwards checks the signature (`verifySigning`) when team signing was requested and runs `--verify`. |
 | `convert.ts` | The orchestrator. A single `convert(opts)` function that runs the full pipeline (see below) inside a scratch dir with SIGINT/SIGTERM cleanup. Owns the blocking-error gate and the input↔output overlap guard. |
+| `watch.ts` | `--watch`. Snapshots the source tree (`snapshotTree`, skipping `isIgnored` paths), debounces file events (`createDebouncer`), sorts a diff into content vs. structural (`classifyChanges`), picks restage or full conversion for the run's mode (`planAction`), and calls `convert()` again, with `stageOnly` for a `--no-build` restage. See [[CLI Reference#watch]]. |
 | `types.ts` | Shared types only, `Manifest` (a permissive structural shape of `manifest.json`), `Issue`/`Severity`, `ConvertOptions`, `ConvertResult`, `Platforms`. |
 | `util.ts` | `run(cmd, args)`, the single `spawnSync` wrapper every subprocess goes through (never throws; maps ENOENT → exit 127). Colorized stderr logging (`info`/`ok`/`warn`/`fail`), `commandExists`, and `moveBundle` (rename with cross-volume `ditto` fallback). |
 | `paths.ts` | Exports `TEMPLATE_DIR`, `RUNTIME_DIR`, `PACKAGE_ROOT`, resolved from `import.meta.url` of `paths.ts` itself. Single source of truth so any module, at any folder depth, finds the bundled assets. |
