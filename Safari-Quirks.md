@@ -1041,6 +1041,14 @@ This is the mechanism behind the `8acef29` bisect ("Safari resolves delivery thr
 
 **Source.** `src/input/stage.ts` (`guardContentScriptReruns`), `11b831c`; test `test/content-script-rerun-guard.test.js`.
 
+### E21. A content script's uncaught error reaches its own world as "Script error."
+
+**Quirk.** An `error` listener in the isolated world hears an uncaught throw from one of the extension's own content scripts as `Script error.`, with no message, file or line, because the script's `safari-web-extension://` URL is cross-origin to the page. The rerun guard's deliberate throw (E4, E20) arrives the same way, so a bare `Script error.` says nothing about which file failed or whether anything did. Background and extension-page errors keep their message and `@file:line:col`.
+
+**Symptom.** The `--debug` ring records content-script failures as `[content] [uncaught] Script error.`, several per page on an extension with more than one content-script group, most of them from the guard.
+
+**Handling.** `--test` builds put a marker in front of each of the extension's isolated-world files that names the file about to run (and skips a repeat the guard is about to stop), so an error event while it is set is blamed on that file. Plain `--debug` builds still show only `Script error.`; open the page's Web Inspector to read the message. Measured live on Safari Technology Preview 27.0 with a fixture whose content script throws at top level. See [[Testing and Debugging]].
+
 ## F. UI & rendering
 
 See [[Runtime Shim]] for the injected sizing/theme/download logic.
