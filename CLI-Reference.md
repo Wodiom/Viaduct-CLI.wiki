@@ -47,7 +47,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 
 | Flag | Alias | Argument | Default | Description |
 |------|-------|----------|---------|-------------|
-| `--output` | `-o` | `<dir>` | `./<AppName>_Safari` | Output directory. Default is `<AppName>_Safari` under the current working directory (`src/convert.ts` `outputDir`). |
+| `--output` | `-o` | `<dir>` | `./<AppName>_Safari` | Output directory. Default is `<AppName>_Safari` under the current working directory (`src/convert.ts` `outputDir`). Converting into the same directory again regenerates the Xcode project but keeps your own files in it, `ViaductNativeHooks.swift` included, in the targets they were in, and saves edits to generated files under `viaduct-backups/` (*Your own native code* on [[Build and Install]]). |
 | `--bundle-id` | | `<id>` | `com.viaduct.<app>` | Reverse-DNS bundle id for the host app. Default derived by `defaultBundleId` (`com.viaduct.<slug>`, leading digits stripped; an 8-hex SHA-1 suffix whenever the slug isn't a lossless copy of the name, i.e. the name has anything beyond `[A-Za-z][A-Za-z0-9]*`, so distinct names stay distinct). aqueduct, the name this converter shipped under from 1.18.1 to 1.18.3, kept the same prefix, so re-converting an extension still produces the id an earlier install used. Validated: letters/digits/hyphens, dot-separated, each segment starts with a letter, 2+ segments, invalid ids exit `2`. |
 | `--app-name` | | `<name>` | extension's name | Host app name. Sanitized (`deriveAppName`) to letters/digits/`-`/`_`. |
 | `--min-safari` | | `<ver>` | `15.4` | Safari `strict_min_version`. Use `18.4` for `world:MAIN` content scripts. Validated as 1 to 3 dot-separated integers (e.g. `15.4`); invalid exits `2`. Default is `DEFAULT_MIN_SAFARI_VERSION` in `src/manifest/manifest.ts`. |
@@ -64,7 +64,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | `--ci` | | off | Clean-copy resources into the generated project instead of symlinking them. Use for CI / TestFlight. Default (off) **symlinks** resources so you can live-edit extension files and reload in Safari (`src/convert.ts`: `copyResources: values.ci`). |
 | `--temp-load` | | off | Stage the extension only, no Xcode project, no build. Produces a folder + instructions for Safari 18's **Develop → Add Temporary Extension…** (`src/build/tempload.ts`). Cannot be combined with `--install` (exits `2`). |
 | `--zip` | | off | Also emit a distributable `.zip` of the staged extension (`<AppName>_SafariExtension.zip` in the output dir). |
-| `--clean` | | off | Wipe the output directory before staging, dropping stale leftovers (`a40114e`). |
+| `--clean` | | off | Wipe the output directory before staging, dropping stale leftovers (`a40114e`). It leaves `<AppName>/`, the Xcode project, which the packager replaces anyway and whose files of yours the run carries over, and `viaduct-backups/`. Delete those yourself to start from nothing. |
 | `--no-build` | | off (builds) | Generate the `.xcodeproj` but do **not** run `xcodebuild`. Cannot be combined with `--install` (exits `2`). |
 | `--open-xcode` | | off | Open the generated `.xcodeproj` in Xcode when done (`a40114e`). |
 
@@ -226,6 +226,14 @@ Generate the Xcode project but skip `xcodebuild` (open it yourself):
 
 ```bash
 viaduct ./my-extension.zip --no-build --open-xcode
+```
+
+Add Swift of your own, then pick up a new version of the extension without losing it. Write it in `ViaductNativeHooks.swift` or in files you add to the project; re-running into the same `-o` keeps them:
+
+```bash
+viaduct ./my-extension.zip -o MyExt_Safari --no-build
+# edit MyExt_Safari/<App>/<App> Extension/ViaductNativeHooks.swift, add files in Xcode
+viaduct ./my-extension-v2.zip -o MyExt_Safari --install
 ```
 
 CI / TestFlight-safe build (clean-copy resources instead of symlinking):

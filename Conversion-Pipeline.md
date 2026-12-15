@@ -35,7 +35,7 @@ Every function named below is called in `convert.ts`. Each stage links to its de
    If blocking issues exist and `--force` is absent, print and return. **`--force` skips this gate; `--strict` makes warnings count as blocking.**
 
 6. **Guard against input/output overlap**: `realpathSync`-based checks in `convert.ts`.
-   Refuses to run if the input extension lives inside the output dir (staging would delete it) or vice-versa (can't copy a dir into itself). Not a transform, a safety gate before anything destructive. `--clean` wipes the output dir first.
+   Refuses to run if the input extension lives inside the output dir (staging would delete it) or vice-versa (can't copy a dir into itself). Not a transform, a safety gate before anything destructive. `--clean` wipes the output dir first, all but the Xcode project `<AppName>/` and `viaduct-backups/` (`cleanOutputDir`, stage 25c).
 
 7. **Stage clean assets**: `stageExtension` (`input/stage.ts`).
    Copies only manifest-referenced files (`collectReferencedPaths`) into `<output>/staged_extension/` (a **persistent** dir, not scratch, so dev-mode symlinks survive cleanup). Returns any dropped assets, which are warned about. This staged dir is the working tree every later stage mutates. See [[Input Handling]].
@@ -123,7 +123,7 @@ When `--temp-load` is set (`tempLoadOnly`), the pipeline **stops here**: it writ
 **--- Terminal branch B: full build (default) ---**
 
 23b. **Package into an Xcode project**: `runPackager` (`build/packager.ts`).
-Runs `safari-web-extension-packager` on the staged dir, producing the `.xcodeproj`. Returns early on failure. `--ci` sets `copyResources: true` (else dev-mode symlinks).
+Runs `safari-web-extension-packager` on the staged dir, producing the `.xcodeproj`. Returns early on failure. `--ci` sets `copyResources: true` (else dev-mode symlinks). First, `setAsidePreviousProject` (`build/developer-files.ts`) renames a project an earlier run left in `<output>/<AppName>/` to `.<AppName>.previous/`, because the packager's `--force` deletes that directory.
 
 24b. **Patch bundle ids + build version**: `patchProjectBundleIds`, `setBuildVersion` (`build/packager.ts`).
 Rewrites the app/appex bundle identifiers to the resolved id and stamps a unique version per build so Safari doesn't serve stale cached shim/background JS.
@@ -134,7 +134,10 @@ Xcode 26+ only. Writes an Icon Composer `AppIcon.icon` (a single light fill plus
 Every project patch from 24b on goes through `build/xcproj.ts`, which reads either `project.pbxproj` or the JSON `project.xcproj` that Xcode 27's packager writes instead (`0ae45ba`).
 
 25b. **Native handler / native-messaging broker / downloads writer**: `writeNativeHandler`, plus `grantDownloadsFolder` for `downloads`, and for `nativeMessaging` also `writeAppBroker` + `unsandboxAppTarget` (`build/packager.ts`).
-Only when there are proxy hosts (stage 9), the `nativeMessaging` permission, or the `downloads` permission (required or optional): writes the Swift out-of-process handler in the sandboxed appex. It sets the Chrome origin on backend requests the shim can't; for `downloads` it saves a real file into `~/Downloads`, and the appex is granted that folder (`c45226b`). For native messaging it also adds a loopback broker in the (unsandboxed) container app, with a deterministic port/token derived from the bundle id.
+Only when there are proxy hosts (stage 9), the `nativeMessaging` permission, the `downloads` permission (required or optional), or a `ViaductNativeHooks.swift` in the previous project: writes the Swift out-of-process handler in the sandboxed appex, plus `ViaductNativeHooks.swift` beside it the first time, the developer's extension point, which the handler calls for every message that isn't viaduct's. It sets the Chrome origin on backend requests the shim can't; for `downloads` it saves a real file into `~/Downloads`, and the appex is granted that folder (`c45226b`). For native messaging it also adds a loopback broker in the (unsandboxed) container app, with a deterministic port/token derived from the bundle id.
+
+25c. **Carry the developer's files over**: `finishProject` (`build/developer-files.ts`).
+Moves the files the developer added to the previous project (anything not in its `.viaduct-files.json` record of what viaduct generated) back into the new one and re-adds them to the targets they were in; the old `ViaductNativeHooks.swift` replaces the fresh no-op. Generated files the developer edited, and Xcode state inside the old `.xcodeproj`, go to `<output>/viaduct-backups/<timestamp>/`. Then it writes the new record and removes `.<AppName>.previous/`. Runs on every packaged conversion, the first one included (which only writes the record). See *Your own native code* in [[Build and Install]].
 
 26b. **Open in Xcode / skip build**: with `--open-xcode`, `run("/usr/bin/open", ["-a", "Xcode", …])` opens the project; **`--no-build`** then returns, printing "Open the project in Xcode to build".
 

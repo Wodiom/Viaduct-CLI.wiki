@@ -55,6 +55,7 @@ src/
 │   ├── packager.ts     run the Apple packager, patch bundle ids/version, native handler, xcodebuild
 │   ├── xcproj.ts       read/patch the Xcode project file (project.pbxproj, or Xcode 27's JSON project.xcproj)
 │   ├── appicon.ts      Icon Composer AppIcon.icon (system derives every icon style) beside the packager's asset catalog
+│   ├── developer-files.ts  ViaductNativeHooks.swift, and carrying developer files into a re-run's new project
 │   ├── installer.ts    move app → ~/Applications, register with Safari, uninstall, broker agent
 │   ├── tempload.ts     write Safari-18 "Add Temporary Extension…" instructions
 │   ├── verify.ts       check pluginkit registered/enabled the extension; read back its signature
@@ -120,6 +121,7 @@ src/
 | `packager.ts` | Wraps Apple's toolchain: `runPackager` (invokes `safari-web-extension-packager`), `patchProjectBundleIds`, `setBuildVersion`, `writeNativeHandler` / `writeAppBroker` / `unsandboxAppTarget` / `grantDownloadsFolder` (the native handler: CORS proxy, native-messaging broker, `chrome.downloads` writer), `buildXcodeProject`, `buildIosApp` / `packageIpa` (the iOS device build and `.ipa`), `verifyBuiltBundleId`, plus toolchain probes (`pluginkitStatus`, `unsignedExtensionsAllowed`, `detectXcodeTeam`, `deriveAppName`, `defaultBundleId`). |
 | `xcproj.ts` | `readProjectFile` / `writeProjectFile` plus settings-block helpers (`editSettingsBlocks`, `getSetting`, `setSetting`, `isExtensionBlock`). Xcode 27's packager writes `project.xcproj`, a JSON document with trailing commas, instead of `project.pbxproj`; every patcher in `packager.ts` and `appicon.ts` reads the project through here and handles whichever file it finds (`0ae45ba`). |
 | `appicon.ts` | `writeAppearanceAwareIcon(...)` writes an Icon Composer `AppIcon.icon` (one white fill plus the extension's glyph; macOS 27 derives Dark/Clear/Tinted from it) next to every asset catalog and registers it in the project file (pbxproj or xcproj); `sourceIconFor` picks the glyph, `imageSize` sizes it, `glyphStats` / `invertsInDark` decide whether a dark silhouette is repainted white; `xcodeMajorVersion` gates it on Xcode 26+. |
+| `developer-files.ts` | `ensureNativeHooks` writes `ViaductNativeHooks.swift` beside the generated handler once and registers it in the handler's targets. `setAsidePreviousProject` / `finishProject` / `settlePreviousProject` carry the files a developer added to the project, and their target membership, across the packager's `--force` wipe on a re-run; `cleanOutputDir` is `--clean`. `readProjectModel` / `registerFiles` read and add file references in either project format. See [[Build and Install]]. |
 | `installer.ts` | `installToSafari(...)` moves the built app into `~/Applications` and registers it with LaunchServices/Safari; `uninstallFromSafari`, `listSafariExtensions` / `parsePluginkitList`, and cleanup of the broker LaunchAgent earlier installs wrote (`removeLegacyBrokerAgent`). |
 | `tempload.ts` | `writeTempLoadInstructions(...)`, the tiny helper for `--temp-load` (stage-only, no Xcode). |
 | `verify.ts` | `verifyInSafari(bundleId)`, reads `pluginkit` to confirm Safari registered and enabled the freshly installed extension (backs `--verify`). `verifySigning` reads the `.appex` signature back with `codesign` so a team-signed run that produced an ad-hoc bundle fails. |
@@ -171,10 +173,12 @@ raiseMinVersionForMainWorld         manifest/manifest  → strict_min_version �
 writeManifest + injectPopupSizing   manifest + runtime → write manifest.json, size the popup/side panel
 writeReportFile                     analyze/report.ts  → <output>/CONVERSION_REPORT.md
 ── if --temp-load: writeTempLoadInstructions and STOP ──
+setAsidePreviousProject             build/developer-files → move an earlier run's project out of the packager's way
 runPackager                         build/packager.ts  → safari-web-extension-packager → .xcodeproj
 patchProjectBundleIds + setBuildVersion   build/packager → unique bundle ids + per-build version
 writeAppearanceAwareIcon            build/appicon.ts   → (Xcode 26+) AppIcon.icon that follows Light/Dark Mode
-writeNativeHandler / writeAppBroker build/packager.ts  → (if proxy hosts, nativeMessaging, or downloads)
+writeNativeHandler / writeAppBroker build/packager.ts  → (if proxy hosts, nativeMessaging, downloads, or earlier hooks) + ViaductNativeHooks.swift
+finishProject                       build/developer-files → developer files back with their targets, edits saved, record written
 ── if --no-build: STOP with the project ──
 buildXcodeProject → verifyBuiltBundleId   build/packager → xcodebuild, then confirm compiled ids
 ── if --install: installToSafari, else moveBundle to a stable path ──

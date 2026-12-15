@@ -164,7 +164,7 @@ A common point of confusion: **`stageExtension` does not implement a symlink-for
 
 - `--ci` sets `copyResources: true`, which `runPackager()` forwards as `--copy-resources`, the packager **clean-copies** resources into the project (CI/TestFlight-safe).
 - The default (`--ci` off) **symlinks** resources into the project so live source edits are picked up without re-staging. The staged dir is written to a **persistent** location (not scratch) precisely so those dev-mode symlinks survive scratch cleanup.
-- `--clean` wipes the **output directory** before staging, to drop stale leftovers.
+- `--clean` wipes the **output directory** before staging, to drop stale leftovers. It leaves the Xcode project directory and `viaduct-backups/`, whose developer files the run carries over ([[Build and Install]]).
 
 See [[Build and Install]] for the packaging step and [[CLI Reference]] for the flags.
 
