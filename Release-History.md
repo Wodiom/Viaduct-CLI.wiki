@@ -8,7 +8,13 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
-## Unreleased: v3.0.0
+## v3.1.0, 2026-12-16
+
+**Theme: tell Viaduct.app which features need the Xcode-built host app.**
+
+- Report `hostAppFeatures` in `--analyze --json` (`4f4d2c1`): `nativeMessaging`, `downloads` and `proxy`, always present, `[]` when none apply. Viaduct.app reads it to warn before installing an extension without Xcode, as a Safari temporary extension, which has no host app to run them. The conversion's own checks for the same three features now share these helpers. See [[Analyzer]].
+
+## v3.0.0, 2026-12-11
 
 **Theme: aqueduct merged back into viaduct, Safari only, under a new package name.**
 

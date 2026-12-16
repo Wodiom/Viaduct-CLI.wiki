@@ -104,7 +104,7 @@ Grouped logically. Every flag below is parsed in `cli.ts`. Booleans default to `
 | Flag | Argument | Default | Description |
 |------|----------|---------|-------------|
 | `--analyze` | | off | Analyze and report only, no conversion. Prints issues **and** previews the exact manifest rewrites the converter would apply (side-effect-free `transformManifest`). |
-| `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`** (else exit `2`). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. |
+| `--json` | | off | With `--analyze`, print a machine-readable JSON report. **Only valid with `--analyze`** (else exit `2`). In JSON mode, even a corrupt archive / missing manifest emits parseable `{"error": …, "convertible": false}` rather than a stack trace. The report always carries `hostAppFeatures`, the features that need the Xcode-built host app (`nativeMessaging` for native messaging, `downloads` for `chrome.downloads` files, `proxy` for backend requests sent with Chrome's origin), `[]` when none apply (see [[Analyzer]]). |
 | `--report` | `<file>` |, | With `--analyze`, also write the report to `<file>`, JSON if `--json`, else Markdown. **Only valid with `--analyze`** (else exit `2`). |
 
 ### Diagnostics
