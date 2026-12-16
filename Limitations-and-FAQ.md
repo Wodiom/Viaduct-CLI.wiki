@@ -20,6 +20,7 @@ If something here bites you, please **don't** open a conversion bug. Read the re
   - [Code evaluated in a `sandbox` page can't run](#8-code-evaluated-in-a-sandbox-page-cant-run)
   - [`runtime.id` is a bundle id, not a URL host](#9-runtimeid-is-a-bundle-id-not-a-url-host)
   - [No bookmarks API](#10-no-bookmarks-api)
+  - [Files conversion skips or refuses](#11-files-conversion-skips-or-refuses)
 - [Requirements](#requirements)
 - [FAQ](#faq)
 - [Issue taxonomy, which template to file](#issue-taxonomy-which-template-to-file)
@@ -32,7 +33,7 @@ Each entry below follows the same shape: **What breaks**, **Why** (the platform 
 
 ### 1. Blocking `webRequest` can't block in Safari
 
-**What breaks.** Ad/content blockers built on the blocking form of `webRequest`, full **uBlock Origin**, AdGuard's blocking engine, and similar, do not block network requests in Safari. The extension still installs, and its **cosmetic / element-hiding** features (CSS injection that hides ad slots) still run. viaduct reports this class of extension with an `error`.
+**What breaks.** Ad/content blockers built on the blocking form of `webRequest`, full **uBlock Origin**, AdGuard's blocking engine, and similar, do not block network requests in Safari. The extension still installs, and its **cosmetic / element-hiding** features (CSS injection that hides ad slots) still run. viaduct reports this class of extension with an `error`. An MV2 password manager or proxy VPN that asks for `webRequestBlocking` only to answer `onAuthRequired` isn't in this class and converts; the error needs a blocking listener on `onBeforeRequest`, `onBeforeSendHeaders` or `onHeadersReceived` (`b9d03fd`, see [[Analyzer]]).
 
 **Why.** WebKit decides whether to allow, redirect, or cancel each request **before** any extension JavaScript runs, and it ignores the blocking return value your listener produces. The decision happens *below* the JS layer, so there is nothing for a shim to intercept, no polyfill can change an outcome that is already decided by the time your code executes.
 
@@ -86,7 +87,7 @@ Without the flag nothing changes. If cross-device state must also reach browsers
 
 **Why.** Safari routes native messages to the **containing macOS app**, not to a standalone host process registered by a JSON manifest. There is no equivalent of Chrome's native-messaging host registration.
 
-**Real fix.** viaduct ships a **native-messaging broker**: the container app runs a loopback broker that launches the Chrome native-messaging host from its on-disk manifest and pipes the stdio framing, and the sandboxed app extension relays to it. The extension's `connectNative` / `sendNativeMessage(host, …)` calls go there, so an installed Chrome host keeps answering. The permission stays; the host model changes. *(Broker added in `05cc244`; usage flagging in `a9c2e80`.)*
+**Real fix.** viaduct ships a **native-messaging broker**: the container app runs a loopback broker that launches the Chrome native-messaging host from its on-disk manifest and pipes the stdio framing, and the sandboxed app extension relays to it. The extension's `runtime.connectNative` / `runtime.sendNativeMessage(host, …)` calls go there, so an installed Chrome host keeps answering. The calls are rerouted at conversion, so one made through a variable holding `runtime` (`const r = chrome.runtime; r.connectNative(…)`) isn't seen and reaches Safari's own slot instead of the broker (`e29b25d`). The permission stays; the host model changes. *(Broker added in `05cc244`; usage flagging in `a9c2e80`.)*
 
 To answer in Swift instead, write the code in **`ViaductNativeHooks.swift`**, next to `SafariWebExtensionHandler.swift` in the generated project. The generated handler hands it every message that isn't viaduct's own, and messages reach it through Safari's own slot, `browser.runtime["sendNativeMessage"]("application.id", message)`, from the background or an extension page. Don't edit `SafariWebExtensionHandler.swift` itself (earlier versions of this page said to): viaduct regenerates it on every run. Re-running viaduct into the same output dir keeps the hooks file and any files you add to the project, in their targets, and saves edits to generated files under `viaduct-backups/`. Details under *Your own native code* in **[[Build and Install]]**.
 
@@ -137,12 +138,20 @@ Safari's `runtime.id` is the app extension's bundle id, for example `com.viaduct
 
 Safari has no `chrome.bookmarks`. The shim keeps an in-memory tree so the API answers, but it isn't Safari's bookmarks, so a bookmark sync extension like Floccus has nothing real to sync.
 
+### 11. Files conversion skips or refuses
+
+Conversion reads the bundle as text and doesn't follow it outside the extension:
+
+- **A computed path to an excluded file.** Staging drops dev files by name (`node_modules/`, `*.md`, `package.json`, …) and keeps one when the manifest or the extension's own HTML, JS or CSS names it literally. A file the code loads through a path it builds at runtime is still dropped (`6b3b65e`, see [[Input Handling]]).
+- **Paths outside the extension.** A `service_worker`, `importScripts` target, `default_popup` or icon path that climbs out of the extension (`../`) is ignored with a warning, never read or rewritten (`ea130ee`, `343a491`).
+- **Archives over 2 GB.** A zip or CRX that would expand past 2 GB is refused before it is unpacked, as a likely decompression bomb (`fc5cf65`). The largest real extension tested expands to about 130 MB.
+
 ## Requirements
 
 Recapping what you need to run viaduct at all:
 
 - **macOS with a full Xcode install**: *not* just the Command Line Tools. The packaging and build steps call `xcrun safari-web-extension-packager` and `xcodebuild`, which ship with Xcode. (This is also why viaduct is **macOS-only**: there is no Xcode on Windows or Linux.)
-- **Node.js 18 or newer.**
+- **Node.js 18.11 or newer** (`4cee6e2`).
 - For `--platforms ios --install`: Xcode 15 or newer (it ships `devicectl`), an Apple ID signed in to Xcode → Settings → Accounts, and an iPhone or iPad paired with the Mac, with Developer Mode on and unlocked when the run starts.
 - **No runtime dependencies.** TypeScript and `@types/node` are the only dev dependencies.
 
@@ -168,7 +177,7 @@ For persistence across restarts, **team-sign it**: `--team` (or `--team auto`, o
 
 Safari **does not dispatch `action.onClicked`** on the toolbar button. viaduct wires a workaround at convert time: if your background registers `action.onClicked`, it installs a **synthetic popup** that replays the click to your listeners on open (a brief popover), or an **in-page hotkey** path that avoids the popover entirely.
 
-The catch: the bridge only fires listeners it can **statically determine** at convert time. If your click handler is registered dynamically or indirectly, viaduct can't see it to bridge it. Check that your `action.onClicked` registration is a statically-determinable message. See **[[Safari Quirks]]**.
+The catch: both paths read the click handler at convert time. viaduct looks for an `onClicked.addListener` on the action (`action`, `browserAction`, `pageAction`, or an alias of one) in the background files; a handler registered some other way isn't seen. The hotkey also needs the message the handler sends to the tab to be a literal all the way down, such as `{type: "TOGGLE"}`; a message built from variables falls back to the popup bridge (`217437a`). An action that has a `default_popup` gets neither, and keeps its popup and its `_execute_action` shortcut, because Chrome never fires `onClicked` for it either (`7f059f6`). See **[[Safari Quirks]]** A5.
 
 ### The popup / sidebar toggles but never appears.
 
@@ -203,13 +212,13 @@ Use the **DNR-based** build, not the blocking-`webRequest` one. For uBlock Origi
 
 ### What's the fastest way to iterate?
 
-**`--temp-load --watch`** on the unpacked folder. `--temp-load` stages the extension for Safari 18+'s **"Add Temporary Extension"** (Develop menu), **no Xcode build, no signing**; `--watch` restages it on every save, new files and manifest edits included:
+**`--temp-load --watch`** on the unpacked folder. `--temp-load` stages the extension for Safari 18+'s **"Add Temporary Extension…"** (Settings → Developer), **no Xcode build, no signing**; `--watch` restages it on every save, new files and manifest edits included:
 
 ```
 viaduct ./my-extension --temp-load --watch
 ```
 
-Add the staged folder once in Safari (Settings → Developer → enable "Allow Unsigned Extensions", then Develop → "Add Temporary Extension"), then after each save click **Reload** on it in Settings → Extensions. A temporary extension is gone after a Safari quit, so add it again then. When you need the real app (native messaging, a proxy host, anything that persists), `--watch` with a build rebuilds and, with `--install`, reinstalls on every save; Safari reloads the extension when the app is replaced. See **[[Testing and Debugging]]**.
+Add the staged folder once in Safari (Settings → Developer → enable "Allow Unsigned Extensions", then click "Add Temporary Extension…" on the same tab, `d7e94ab`), then after each save click **Reload** on it in Settings → Extensions. A temporary extension is gone after a Safari quit, so add it again then. When you need the real app (native messaging, a proxy host, anything that persists), `--watch` with a build rebuilds and, with `--install`, reinstalls on every save; Safari reloads the extension when the app is replaced. See **[[Testing and Debugging]]**.
 
 ### Free vs. paid Apple account, what's the difference for persistence?
 

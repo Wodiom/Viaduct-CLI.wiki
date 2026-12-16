@@ -26,7 +26,7 @@ Two things follow from that definition:
 
 `npm run typecheck` runs `tsc --noEmit` and is the fast "did I break the types" check, it does not emit `dist/` and does not run any test.
 
-CI runs the same two commands. The *Conversion regression* workflow (`.github/workflows/conversion-regression.yml`) runs on every push to `main` and every pull request: its *Build, typecheck, test* job runs `npm run typecheck` then `npm test`, and its *Corpus analyze* job builds and runs `--analyze --json` over two synthesized extensions, one MV2 and one MV3, failing if either stops being convertible or reports a blocking issue. *Publish to npm* (`.github/workflows/publish.yml`) runs `npm test` again before it publishes a release.
+CI runs the same steps. The *Conversion regression* workflow (`.github/workflows/conversion-regression.yml`) runs on every push to `main` and every pull request. Its *Build, typecheck, test* job installs, typechecks and builds on Node 24, then runs `node --test test/*.test.js` against that build on Node 18.20, 20 and 24, the engines floor, the Node Viaduct.app bundles, and current, the way the published `dist/` runs (`4015cce`). Its *Corpus analyze* job checks the runner's Xcode, `xcodebuild` and `safari-web-extension-packager` (`d0321f6`), then builds and runs `--analyze --json` over two synthesized extensions, one MV2 and one MV3, failing if either stops being convertible or reports a blocking issue. *Publish to npm* (`.github/workflows/publish.yml`) stops with an error unless the release tag is `v<package.json version>` (`bc7647a`), and runs `npm test` again before it publishes. The release steps in `docs/guide.md` end, on a promotion to `latest` only, by moving the [[GitHub Action]]'s `v3` tag to the release (`9ee70b8`).
 
 *Publish to npm* authenticates through npm's trusted publishing (OIDC, `id-token: write`) rather than a stored token, so the package's settings on npmjs.com list a trusted publisher: GitHub Actions, `Wodiom/Viaduct-CLI`, workflow `publish.yml`. npm only lets a trusted publisher be added to a package that already exists, so the first `@wodiom/viaduct` version, 3.0.0, is published by hand and the publisher is added after that. Every later release goes through the workflow.
 
@@ -34,7 +34,7 @@ CI runs the same two commands. The *Conversion regression* workflow (`.github/wo
 
 ## The test suite
 
-`test/` holds **110 `*.test.js` files, about 570 `test(...)` cases in total**. Most are named after the behavior they pin (`tabs-get-current-non-tab.test.js`, `dnr-partial-rules.test.js`). The tables below are a selection, grouped by the subsystem each exercises:
+`test/` holds **225 `*.test.js` files, about 940 `test(...)` cases in total**. Most are named after the behavior they pin (`tabs-get-current-non-tab.test.js`, `dnr-partial-rules.test.js`). The tables below are a selection, grouped by the subsystem each exercises:
 
 ### Runtime shim, messaging, actions, injection
 
@@ -51,7 +51,13 @@ CI runs the same two commands. The *Conversion regression* workflow (`.github/wo
 | `self-page-url-rewrite.test.js` | rewriting the extension's own page URLs |
 | `offscreen-response.test.js` | offscreen-document request/response emulation |
 | `native-messaging-handler.test.js` | native-messaging host handshake / message handling |
-| `xhr-proxy.test.js` | the XHR/fetch proxying path |
+| `xhr-proxy.test.js` | the XHR/fetch proxying path; its fake XHR models WebKit's `dispatchEvent`, which runs `on<type>` and the added listeners and doesn't let a throwing listener propagate (`c39c1aa`) |
+| `xhr-proxy-handlers-fire-once.test.js`, `xhr-proxy-abort.test.js` | each proxied XHR handler fires once; `abort()` fires `readystatechange`/`abort`/`loadend`, ends UNSENT and cancels the fetch ([[Safari Quirks]] D6) |
+| `relay-unanswered-heartbeat-stops.test.js`, `relay-sendmessage-extension-id.test.js` | the storage relay's heartbeat ends with the sender's request; `sendMessage(extensionId, message)` relays the message |
+| `connect-partner-disconnect.test.js`, `internal-message-hidden.test.js`, `storage-internal-keys-hidden.test.js` | a background disconnect reaches `onDisconnect` after the 500 ms early window; shim messages and `__c2s`/`__viaduct` storage keys never reach the extension |
+| `cookies-onchanged-listener-identity.test.js`, `lasterror-cleared-after-callback.test.js`, `windows-create-callback-on-reject.test.js`, `create-retry-keeps-callback.test.js` | listener identity through the null guard; `runtime.lastError` set for one callback only; callbacks that still run after a rejection or a no-callback retry |
+| `bookmarks-move-into-descendant.test.js`, `readinglist-cross-context.test.js`, `tabgroups-new-group-window.test.js`, `tabs-query-active-fallback-scope.test.js` | Chrome's `bookmarks.move` refusals; reading-list writes from two contexts; a new group's window; the active-tab retry limited to the popover's plain query |
+| `userscripts-publish-newest-wins.test.js`, `nav-report-needs-webnavigation.test.js`, `background-page-any-name.test.js`, `dnr-own-request-tab-none.test.js` | newest `userScripts` publish wins; nav reports gated on `webNavigation`; an MV2 background page by any name; own-request header rules with `tabIds: [-1]` |
 | `mv2-background-shim.test.js` | MV2 background-page shim behavior |
 | `webpack-chunk-preregister.test.js` | pre-registering webpack chunk loaders so bundles resolve on Safari |
 
@@ -77,7 +83,7 @@ CI runs the same two commands. The *Conversion regression* workflow (`.github/wo
 | `ios-device-list.test.js` | `parseDeviceList`, `parseLockState`, `devicectlError` and `parseInstalledApp` over real `devicectl` JSON (`test/fixtures/devicectl/`, identifiers replaced): simulators and non-iOS devices dropped, the deprecated-field fallback, reachable vs. `unavailable`, the error chain of a locked-device install |
 | `ios-device-select.test.js` | `selectDevice` (one usable device, none, several, `--device` by name/UDID/identifier, locked or unreachable targets), and the CLI end to end with `devicectl` and the team sources stubbed on `PATH`: the one-line `✗` candidate list, and no team stopping the run before any device lookup or build |
 | `ios-flag-validation.test.js` | every `--device` / `--ipa` / `--unsigned` combination that exits `2`, and `--platforms ios --install` no longer being refused |
-| `cancel-stops-xcodebuild.test.js` | `SIGTERM` and `SIGINT` during a (stubbed) `xcodebuild` stop it at once, exit `130`, and remove the build's DerivedData and the conversion's scratch dir; before, the signal waited for the build to finish |
+| `cancel-stops-xcodebuild.test.js` | `SIGTERM` and `SIGINT` during a (stubbed) `xcodebuild` stop it at once, exit `130`, and remove the build's DerivedData and the conversion's scratch dir; before, the signal waited for the build to finish. A `SIGHUP` cancels the same way, with the same cleanup (`6df8c8f`) |
 | `cancel-stops-devicectl.test.js` | the same for a `devicectl` call that hangs in `--doctor`, outside any conversion |
 | `cdp-manifest.test.js` | Chrome DevTools Protocol manifest path |
 | `cdp-debugger.test.js` | CDP debugger integration (19 cases) |
@@ -129,7 +135,7 @@ The staged folder is a transformed copy of the source (rewrites, guards, the shi
 - **`--no-build`**: a content edit restages; a new or deleted file or a manifest edit also regenerates the Xcode project. Build and run in Xcode.
 - **a build**: every change is a full conversion and rebuild, about 20 s for a small extension. With `--install` the app is replaced, which reloads the extension in Safari; no Safari quit and no host-app window on re-runs.
 
-A failing re-run (a half-saved `manifest.json`, a blocking issue) prints the error and keeps watching. Ctrl-C exits `130`. Full rules, including what is ignored and what counts as structural, are in [[CLI Reference#watch]].
+An edit saved while the first conversion is still running is picked up as soon as the watch starts (`a9759f9`). A failing re-run (a half-saved `manifest.json`, a blocking issue) prints the error and keeps watching. Ctrl-C exits `130`, and so do SIGTERM and SIGHUP. Full rules, including what is ignored and what counts as structural, are in [[CLI Reference#watch]].
 
 A `--debug` build doesn't change the reload step: `runtime.reload()` through the RPC bridge restarts the extension with the resources Safari already read, so it can't pick up an edit (see [[CLI Reference#watch]]).
 
@@ -291,7 +297,7 @@ Two pieces make the loop fully headless, useful when the machine is remote or th
 The suite proves the transform; only a browser proves the extension runs. `viaduct <input> --test` does the first pass of that check without anyone clicking through Safari: after the build it loads the extension in a hidden Safari Technology Preview, opens each `--test-url` (default `https://example.com/`, repeatable) and reports:
 
 - whether the background started,
-- which `content_scripts` entries injected on each page, against the ones whose `matches`/`exclude_matches`/globs say they should (judged on the tab's final URL, after redirects),
+- which `content_scripts` entries injected on each page, against the ones whose `matches`/`exclude_matches`/globs say they should (judged on the tab's final URL, after redirects; a `?` in a match pattern is a literal character, as in Chrome, `dc2f617`),
 - uncaught errors and unhandled rejections from the background, extension pages and content scripts,
 - `console.error` calls from the extension.
 

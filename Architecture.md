@@ -14,7 +14,7 @@ Viaduct.app, the Mac app, runs the same `dist/cli.js` and reads its stdout. Sinc
 | --- | --- |
 | Language | TypeScript, **ESM** (`"type": "module"`) |
 | Runtime deps | **None.** The only dependencies are dev deps: `typescript` and `@types/node` |
-| Node | `>=18` (uses `node:util` `parseArgs`, `structuredClone`, etc.) |
+| Node | `>=18.11` (`4cee6e2`; uses `node:util` `parseArgs`, `structuredClone`, etc.) |
 | Platform | macOS only, `os: ["darwin"]` |
 | Package | `@wodiom/viaduct`, license PolyForm-Shield-1.0.0 (version: see [[Release History]]) |
 | Binary | `viaduct` → `dist/cli.js` (published `files`: `dist`, `README.md`) |

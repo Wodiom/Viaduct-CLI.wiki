@@ -74,7 +74,7 @@ Without a committed baseline, analyze the pull request's base branch in the same
 | `path` | `.` | The extension to check, relative to the workspace: an unpacked directory, `.zip`, `.crx` or `.xpi`. |
 | `baseline` | (none) | An earlier `viaduct --analyze --json` report. Passed as [`--baseline`](CLI-Reference#analysis): only issues it doesn't list fail the check. |
 | `strict` | `false` | `true` passes `--strict`: warnings count as blocking too. With a baseline, only new warnings do. |
-| `version` | `latest` | The `@wodiom/viaduct` version installed from npm. Pin it (`3.1.0`) for reproducible checks; `--baseline` needs a version that has it. |
+| `version` | `latest` | The `@wodiom/viaduct` version installed from npm. Pin it to a release for reproducible checks; `--baseline` needs a version that has it, and 3.1.0 and earlier don't. |
 | `comment` | `false` | `true` posts the summary as a pull request comment. Later runs edit that comment instead of adding new ones. Ignored outside pull request events. |
 | `token` | `github.token` | The token the comment is posted with. Needs `pull-requests: write`. |
 
@@ -105,7 +105,7 @@ Text taken from the extension (messages, file names) is HTML-escaped in the summ
 - `action.yml` and `action/summary.mjs` are at the repo root and outside `package.json`'s `files`, so they never ship in the npm tarball; `test/package.test.js` pins that. The action runs from the tag the workflow names (`@v3`), and installs the CLI separately from npm per the `version` input, so the summary script must keep reading reports from older CLI versions: every field it uses is optional.
 - `summary.mjs` is plain Node with no dependencies, since nothing is built in the action's checkout. `test/action-summary.test.js` covers the rendering and escaping.
 - The JSON report fields it reads are the documented ones ([[Analyzer]], JSON and Baseline sections).
-- Tags: `uses: Wodiom/Viaduct-CLI@v3` resolves a `v3` branch or tag. The release tags are `v3.x.y`; a moving `v3` tag has to be updated on release for `@v3` to follow.
+- Tags: `uses: Wodiom/Viaduct-CLI@v3` resolves a `v3` branch or tag. The release tags are `v3.x.y`, and the release steps in `docs/guide.md` end with `git tag -f v3 v<version> && git push -f origin v3` when a release is promoted to `latest`, never for a pre-release (`9ee70b8`). `@v3` resolves only once that has run for a release that contains `action.yml`.
 
 ## Related
 
