@@ -6,7 +6,7 @@ Before viaduct can transform a manifest or emit a Safari Web Extension, it has t
 |-------|------|-------------|-----|
 | **Download** | `input/download.ts` | `downloadExtension()` | Turn a Chrome Web Store URL or a direct `.crx`/`.zip` link into a local archive file. |
 | **Extract** | `input/extract.ts` | `extractExtension()` | Unpack a `.zip`/`.crx`/`.xpi` (or pass a directory through), find the real extension root, recover the Chrome id from the CRX. |
-| **Stage** | `input/stage.ts` | `stageExtension()` | Copy the tree into a clean `staged_extension/`, dropping dev cruft while preserving every manifest-declared runtime asset. |
+| **Stage** | `input/stage.ts` | `stageExtension()` | Copy the tree into a clean `staged_extension/`, dropping dev cruft while preserving every runtime asset the manifest declares or the extension's code names. |
 | **Icons** | `input/icons.ts` | `synthesizePlaceholderIcons()` | Synthesize placeholder PNGs when the extension ships no usable icons. |
 
 The pipeline that wires these together (input → stage → transform → build) is the [[Conversion Pipeline]]; how the manifest is rewritten afterward is [[Manifest Transform]].
@@ -125,13 +125,15 @@ Archives rarely place `manifest.json` at the top level. `resolveExtensionRoot()`
 
 > `xattr -cr` is **only** run on extracted archives and the staged copy, never on a user's own source directory, since it is irreversible and that path is also hit by read-only `--analyze`.
 
+> **Security callout, decompression bombs.** Before a zip or CRX is unpacked, the uncompressed sizes in the archive's central directory are added up, and an archive that would expand past 2 GB is refused with `✗ Refusing archive: it expands to X GB, over the 2.0 GB limit for an extension (likely a decompression bomb).` and exit `1` (`fc5cf65`). Zip64 and zips with bytes in front of the first entry are read correctly. The largest real extension in the test corpus expands to about 130 MB, and a 100 MB download cap alone doesn't bound this, since deflate reaches about 1000:1. The check trusts the sizes the archive declares; a forged index could understate them.
+
 > **Security callout, zip-slip / path-traversal guard.** After every extraction, `assertNoPathEscape()` realpath-walks the whole tree. Both extractors already sanitize literal `../` entries, so this walk's real target is the **symlink vector**: any symbolic link is **rejected outright**: an in-tree symlink whose realpath happens to stay inside would pass a naive location check yet still let later `cpSync` staging follow it out of the package. Any entry whose realpath escapes the extraction root also fails, and the extraction dir is torn down on rejection. Added in `748a9eb`; hardened further in `7395bec`.
 
 ---
 
 ## Stage (`input/stage.ts`)
 
-`stageExtension(sourceDir, stageDir, keep)` recreates `stageDir` from scratch and copies the extension into it, dropping development cruft and store metadata while preserving runtime assets. It returns the list of manifest-referenced assets that **could not** be staged (so the caller can warn).
+`stageExtension(sourceDir, stageDir, keep)` recreates `stageDir` from scratch and copies the extension into it, dropping development cruft and store metadata while preserving runtime assets. It copies from the input's **real path**, so a symlinked input directory, or a symlinked manifest subdirectory it was resolved to, stages its contents instead of failing with `EEXIST` (`2a39c77`). It returns the list of referenced assets that **could not** be staged, which the run warns about as `Referenced asset not staged`.
 
 **Exported functions:** `stageExtension`, plus the source-rewrite passes that run over the staged tree, `walkScripts`, `guardLocaleTailMessage`, `stripDanglingSourcemaps`, `inlineImmutableEnums`, `rewriteChromeSchemeLiterals`, `rewriteNativeMessagingCalls`, `rewriteExtensionIdPlaceholderUrls`, `rewriteRuntimeIdUrlMatchers`, `guardAncestorOriginsAccess`, `guardGeckoSettingsAccess`, `rewriteExtensionOriginFromRuntimeId`, `idempotentContentScriptGlobals`, `guardContentScriptReruns`, `rewriteSelfPageExtensionUrls`, `rewriteBackgroundContextChecks`. (The rewrite passes are Safari-compat surgery on the bundle source; they are documented under [[Manifest Transform]] / [[Safari Quirks]]. This page covers only the copy/keep behavior.)
 
@@ -152,6 +154,8 @@ The doc/lockfile regexes are intentionally **not** prefix matches: a runtime fil
 
 > **The key correctness behavior, manifest-asset preservation.** The `keep` set is a set of manifest-relative paths (forward-slash) that the manifest **declares as runtime assets**. Any path in `keep` is copied **even if its name matches an exclusion rule**, and an excluded *directory* is still entered when a kept path lives inside it, otherwise `cpSync` wouldn't recurse into it and the kept child would be lost. This is why a `web_accessible_resources`-served `LICENSE.txt`, a content-script CSS file, or a `.map` a page actually fetches **isn't 404'd in Safari**.
 >
+> **Files the extension's own code names are kept too** (`6b3b65e`). An unbundled extension can load a file under an excluded name at runtime: `popup.html` with `<script src="node_modules/webextension-polyfill/dist/browser-polyfill.js">`, the same file through `importScripts` in the worker, a "what's new" page fetching `getURL("CHANGELOG.md")`. Dropping it would break the extension with nothing at build time to say why (a throwing `importScripts` kills the worker). So staging scans the extension's `.html`, `.htm`, `.js`, `.mjs` and `.css` files for literal references and keeps every excluded file they name, then scans the kept files the same way, so a kept ES module brings its own imports. The forms it reads: HTML `src`/`href`, `importScripts` with string arguments, `import`/`export … from`, `import(…)`, `getURL(…)` and `fetch(…)` with a literal, CSS `url()` and `@import`. A reference resolves against the referring file's directory and then the extension root (a leading `/` means the root). This is literal matching, not a parser, so a path the code computes at runtime is still dropped when its name is excluded; a false match only keeps a file that exists and was literally named.
+>
 > The `keep` set is built by **`collectReferencedPaths()`** (`manifest/manifest.ts`, part of [[Manifest Transform]]), which sweeps every asset-bearing manifest slot: content-script `js`/`css`, `background.scripts`/`service_worker`/`page`, action/browser_action/page_action popups and icons, top-level `icons`, `options_page`/`options_ui`, `devtools_page`, `chrome_url_overrides`, `sandbox.pages`, `declarative_net_request` rule resources, `side_panel`/`sidebar_action`, `storage.managed_schema`, and `web_accessible_resources` in every form (MV2 `string[]`, MV3 `[{resources}]`, and the bare-string variant). Glob entries (`*`) are skipped and `#fragment`/`?query` suffixes are stripped so the concrete on-disk file is preserved.
 
 ### Symlink handling (clean-copy that never ships a link)
@@ -160,7 +164,9 @@ The doc/lockfile regexes are intentionally **not** prefix matches: a runtime fil
 
 > **Security callout, symlink leak in staging.** Dropping *all* symlinks would also drop a legitimately symlinked runtime asset (common with pnpm/monorepo asset linking). So for **kept paths only**, a second pass dereferences the link and copies the *actual target bytes*, but only when the realpath stays **inside the source tree**; a target that escapes, vanishes, or isn't a regular file is recorded as *dropped* and reported, never followed. This fixed the symlink-leak-in-staging in `b0c81a1`.
 
-The containment check compares against the **realpath'd** root (`realRoot`), not `resolve()`. On macOS, scratch dirs live under `/tmp` (a symlink to `/private/tmp`); without realpathing the root, an in-tree target would realpath to `/private/…`, fail a naive `startsWith(root)`, and get silently dropped. That "stage symlink base" fix is `23aef5e`. After copying, the staged tree gets its own `xattr -cr` pass.
+The containment check compares against the **realpath'd** root, the same path the copy starts from, not `resolve()`. On macOS, scratch dirs live under `/tmp` (a symlink to `/private/tmp`); without realpathing the root, an in-tree target would realpath to `/private/…`, fail a naive `startsWith(root)`, and get silently dropped. That "stage symlink base" fix is `23aef5e`. After copying, the staged tree gets its own `xattr -cr` pass.
+
+> **Security callout, paths that leave the stage.** Every later stage that reads or rewrites a file the manifest names (the worker, its `importScripts` targets, the popup it sizes, the OAuth bridge's background) resolves it with `stagePath`, which returns nothing for a path that climbs out of `staged_extension/`. Such a path is skipped with a warning and never read or rewritten, so a manifest can't point a rewrite at a file elsewhere on the Mac (`ea130ee`). The app icon source gets the same containment check, so an icon path with `../` can't pull an arbitrary image into the built app (`343a491`). See [[Conversion Pipeline]] stage 15.
 
 ### `--ci` / `--clean` (symlink-vs-copy lives downstream, not here)
 
@@ -168,7 +174,7 @@ A common point of confusion: **`stageExtension` does not implement a symlink-for
 
 - `--ci` sets `copyResources: true`, which `runPackager()` forwards as `--copy-resources`, the packager **clean-copies** resources into the project (CI/TestFlight-safe).
 - The default (`--ci` off) has the project **reference** the staged files in place, so a restage reaches the next build without regenerating the project. Source edits still need a restage first (the staged dir is a transformed copy) and a rebuild after (Xcode copies the files into the appex); `--watch` runs both. The staged dir is written to a **persistent** location (not scratch) precisely so those project references survive scratch cleanup.
-- `--clean` wipes the **output directory** before staging, to drop stale leftovers. It leaves the Xcode project directory and `viaduct-backups/`, whose developer files the run carries over ([[Build and Install]]).
+- `--clean` wipes the **output directory** before staging, to drop stale leftovers. It leaves the Xcode project directory and `viaduct-backups/`, whose developer files the run carries over ([[Build and Install]]). It refuses, and fails the run, when the directory holds nothing a run writes, or is the home folder or a parent of the home folder or the current directory ([[CLI Reference]], `f68d338`, `bdb3805`).
 
 See [[Build and Install]] for the packaging step and [[CLI Reference]] for the flags.
 
@@ -194,7 +200,7 @@ The module writes real PNGs **with no image dependency, just `node:zlib`**:
 1. Sizes `48, 128, 256, 512` (`SIZES`).
 2. `colorFor(appName)` hashes the app name to a hue and converts HSL→RGB at mid-brightness, so the color is **deterministic and stable across runs** and the glyph stays visible on both light and dark chrome.
 3. `solidPng(size, r, g, b)` hand-assembles a truecolor PNG: the 8-byte signature, an `IHDR` chunk (bit depth 8, color type 2), an `IDAT` chunk of the deflate-compressed raw scanlines (each row is a `0` filter byte + `size` RGB pixels), and `IEND`. Chunk CRCs are computed with a locally built CRC-32 table.
-4. Each file is written as `icon-<size>.png`, and the manifest is **mutated**: `manifest.icons` is set, and if an `action`/`browser_action` exists its `default_icon` is wired to the same set.
+4. Each file is written as `viaduct-placeholder-<size>.png`, so it never overwrites an `icon-128.png` the extension ships without declaring it (`1bef202`), and the manifest is **mutated**: `manifest.icons` is set, and if an `action`/`browser_action` exists its `default_icon` is wired to the same set.
 
 Because it mutates `manifest.icons`, this runs as part of building the transformed manifest, see [[Manifest Transform]] and, for the Safari icon-format constraint, [[Safari Quirks]].
 
