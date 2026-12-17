@@ -8,14 +8,26 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
-## Unreleased: v3.0.0
+## v3.1.0, 2026-12-16
 
-**Theme: aqueduct merged back into viaduct, Safari only, under a new package name.**
+**Theme: tell Viaduct.app which features need the Xcode-built host app.**
 
-- Bring the converter back from aqueduct (`6993d92`). Viaduct-CLI holds the source again and publishes it as `@wodiom/viaduct`, with the command `viaduct`, macOS only and no runtime dependencies. The 2.x front end goes: its `--browser` routing, the forwarding to a child process, the engine resolution and bundling, and the daily newest-engines workflow. aqueduct's conversion-regression workflow runs here instead.
-- Safari only. `--browser safari` is still accepted and ignored; `--browser firefox` exits `2` and points to lavaduct, which converts for Firefox as its own product (`@wodiom/lavaduct`). See [[CLI Reference]].
-- Install iOS builds on a paired iPhone or iPad, or write an `.ipa` (`d1f7be5`): `--platforms ios --install` with `--device`, `--ipa`, `--unsigned`, and `--verify` asking the device. `--doctor` lists `devicectl` and the paired devices. See [[Build and Install]].
-- Pass a cancel on to `xcodebuild` instead of waiting out the build (`d51d2e8`). It ran under `spawnSync`, which holds a SIGTERM until the child exits, so Cancel in Viaduct.app left the build compiling for minutes. It now runs in its own process group, the signal reaches the whole group, and the run exits `130` once it has stopped. `devicectl` runs the same way.
+- Report `hostAppFeatures` in `--analyze --json` (`4f4d2c1`): `nativeMessaging`, `downloads` and `proxy`, always present, `[]` when none apply. Viaduct.app reads it to warn before installing an extension without Xcode, as a Safari temporary extension, which has no host app to run them. The conversion's own checks for the same three features now share these helpers. See [[Analyzer]].
+
+## v3.2.0, 2026-12-17 (pre-release on npm `next`)
+
+**Theme: ship and test from viaduct itself, and a sweep of fixes from a full QA pass.**
+
+- Build a release archive, export it for the App Store, TestFlight, Developer ID or development, and upload it to App Store Connect: `--archive`, `--export`, `--upload`, `--build-number`, `--app-category` (`6dd9d54`). See [[Build and Install]].
+- Run the build in a hidden Safari Technology Preview and report what ran with `--test` and `--test-url` (`a075591`). See [[Testing and Debugging]].
+- Sync `chrome.storage.sync` through iCloud key-value storage with `--icloud-sync` (`769629b`). See [[Runtime Shim]].
+- Re-convert an extension directory on every change with `--watch` (`d967a69`), and gate `--analyze` only on issues an earlier report didn't list with `--baseline` (`0ce0699`), which the repo's GitHub Action uses (`8ea94cd`). See [[CLI Reference]] and [[GitHub Action]].
+- Accept Edge Add-ons and Opera add-ons links as input (`70b74d8`). See [[Input Handling]].
+- Hand the developer's own native messages to `ViaductNativeHooks.swift` (`bd45a13`) and keep the developer's project files when converting into the same output dir again (`b0f1df2`). See [[Build and Install]].
+- Apply static-ruleset header rules to the extension's own requests (`dd97959`). See [[Manifest Transform]].
+- Make webpack's worker chunk loader wait for a pre-registered chunk asked for at top level (`0832432`); Bitwarden's WASM SDK failed at boot. See [[Safari Quirks]] G2.
+- Refuse an output dir inside the input when the input is reached through a symlink (`5b0e00d`); staging copied the extension into itself.
+- Say in `--help` that a running Safari sees the `--test` build register (`008a5d7`).
 - Keep the shim's own traffic out of the extension's view (`af74a9f`, `5b0691c`). Runtime messages carrying a `__c2s`/`__viaduct` key reached the extension's `onMessage` listeners, and strict routers threw on each one. Its storage records showed up in `local.get(null)` and `storage.onChanged`, and the extension's own `local.clear()` erased `__c2sInstalledVersion`, so the next reload Safari reports as `install` re-ran first-run actions. See [[Runtime Shim]].
 - Let a background disconnect reach the caller's `onDisconnect` (`ef6de52`). A port counted as "early" until the partner sent something, so on a one-way port every send was buffered, a real disconnect was absorbed, and a silent reconnect replayed the history. The early window is now 500 ms.
 - Answer callbacks the way Chrome does: `contextMenus.create` and `alarms.create` call back after the retry without a callback (`e858723`), a rejected `windows.create` calls back with `lastError` set (`aa3972e`), and `lastError` is cleared after every callback the shim reports an error to (`664ed79`).
@@ -30,6 +42,15 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 - CLI: refuse a blank `--output` (`6507b98`); answer `--version`/`--help` before reading the config and refuse a config that isn't an object (`df6144c`); let a config boolean give way to a conflicting typed flag (`75f5225`); accept only Apple's categories for `--app-category` (`979601b`); write `--result` and the `--json` error on early stops (`955efdf`); clean up after SIGHUP (`6df8c8f`); catch edits saved during the first `--watch` conversion (`a9759f9`). See [[CLI Reference]].
 - Build: find the built app when the packager decomposes an accented or Hangul name (`5b5e26c`); tell the appex from an app named "Extension" (`b32a1fb`); report the refused device and its real state in `--result` (`dd64de2`). `--clean` keeps a decomposed project (`21563d4`) and refuses a directory no run wrote, the home folder, or a parent of it or of the current directory (`f68d338`, `bdb3805`). See [[Build and Install]].
 - Require Node 18.11 (`4cee6e2`), ship only compiled `.js` under `dist/runtime` (`24d17a3`), run CI on Node 18.20, 20 and 24 (`4015cce`), and refuse a release whose tag isn't `v<package.json version>` (`bc7647a`). See [[Testing and Debugging]].
+
+## v3.0.0, 2026-12-11
+
+**Theme: aqueduct merged back into viaduct, Safari only, under a new package name.**
+
+- Bring the converter back from aqueduct (`6993d92`). Viaduct-CLI holds the source again and publishes it as `@wodiom/viaduct`, with the command `viaduct`, macOS only and no runtime dependencies. The 2.x front end goes: its `--browser` routing, the forwarding to a child process, the engine resolution and bundling, and the daily newest-engines workflow. aqueduct's conversion-regression workflow runs here instead.
+- Safari only. `--browser safari` is still accepted and ignored; `--browser firefox` exits `2` and points to lavaduct, which converts for Firefox as its own product (`@wodiom/lavaduct`). See [[CLI Reference]].
+- Install iOS builds on a paired iPhone or iPad, or write an `.ipa` (`d1f7be5`): `--platforms ios --install` with `--device`, `--ipa`, `--unsigned`, and `--verify` asking the device. `--doctor` lists `devicectl` and the paired devices. See [[Build and Install]].
+- Pass a cancel on to `xcodebuild` instead of waiting out the build (`d51d2e8`). It ran under `spawnSync`, which holds a SIGTERM until the child exits, so Cancel in Viaduct.app left the build compiling for minutes. It now runs in its own process group, the signal reaches the whole group, and the run exits `130` once it has stopped. `devicectl` runs the same way.
 
 ## v1.18.3, 2026-11-18
 

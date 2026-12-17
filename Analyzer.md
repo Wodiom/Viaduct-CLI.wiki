@@ -195,6 +195,8 @@ On a corrupt archive, a missing manifest, or any other error the analysis hits, 
 
 An issue that is reported once per extension (the favicon, hardcoded extension URL and chrome://settings checks) carries `"extensionWide": true` (`499b4a6`). The field is optional and absent elsewhere.
 
+`hostAppFeatures` lists what only works through the native handler in the Xcode-built host app, so an extension loaded without one (`--temp-load`) loses it: `"nativeMessaging"` for the `nativeMessaging` permission, `"downloads"` for `downloads` in `permissions` or `optional_permissions`, and `"proxy"` when the manifest declares backend hosts (`deriveProxyHosts`). It is always present, `[]` when nothing applies, and lists each value once in that order (`src/analyze/host-app.ts`).
+
 `appName` is the extension name with spaces and punctuation other than `-`/`_` removed (`deriveAppName`), and `bundleId` is the default `defaultBundleId` gives that name.
 
 `hostAppFeatures` lists what only works through the native handler in the Xcode-built host app, so an extension loaded without one (`--temp-load`) loses it: `"nativeMessaging"` for the `nativeMessaging` permission, `"downloads"` for `downloads` in `permissions` or `optional_permissions` (only when the list is a real array, `c1f1410`), and `"proxy"` when the manifest declares backend hosts (`deriveProxyHosts`) or a static DNR ruleset sets a header Safari forbids (`collectStaticHeaderRules`). It is always present, `[]` when nothing applies, and lists each value once in that order (`src/analyze/host-app.ts`).
