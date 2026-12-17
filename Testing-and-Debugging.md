@@ -314,7 +314,9 @@ Against Dark Reader 4.9.125 (exit `0`):
 ✓ Test passed in Safari Technology Preview 27.0 (22627.1.8.19.1)
 ```
 
-Dark Reader passed three of four runs. The fourth failed on a real, intermittent unhandled rejection in its background, `undefined is not an object (evaluating 'trie.regexps')` from `getSitesFixesFor` while answering a tab's first connection, which reads like the site-fix index being used before it has loaded. It is not chased here; it is the kind of thing a person clicking through would never see.
+Dark Reader passed three of four runs. The fourth failed on a real, intermittent unhandled rejection in its background, `undefined is not an object (evaluating 'trie.regexps')` from `getSitesFixesFor` while answering a tab's first connection. It's Dark Reader's own startup race: its `DOCUMENT_CONNECT` handler awaits `Extension.loadData()`, which loads settings and state but not the site-fix configs, and doesn't wait on `Extension.startBarrier`. A page that connects while `ConfigManager.load()` is still reading `config/*.config` reaches `getDetectorHintsFor` with `DETECTOR_HINTS_INDEX` still undefined. `--test` opens its page as soon as the background answers, which lands inside that window; in real use it's the tabs Safari restores at launch, and those pages don't get styled on that first connection. Nothing in the conversion causes it (it reproduces on builds from before and after the 2026-12-16 fixes), and a fix would belong in Dark Reader.
+
+Bitwarden 2026.x does worse: across five runs its background answered the first ping once (and then didn't answer the `tabs.create` that opens the test page within 8 s), and in the other four it never answered, not even within 60 s. The persisted ring holds no background entries for any of them, so the background page dies or never loads before the shim's first flush. Not diagnosed yet; it needs the background's Web Inspector in STP.
 
 Against a fixture whose background and one content script throw at top level and whose other content script calls `console.error` (exit `1`; the harness page counts as a second page for an `<all_urls>` script):
 
@@ -353,7 +355,7 @@ The build gets bundle id `com.viaduct.test.<app>` unless `--bundle-id` is given,
 6. waits 2 s for the ring to flush and reads it: the in-memory entries of the background, the harness page and each test page (read before its tab closes), plus the stored copy through the background (or from disk with the `--logs` reader when the background never answered). It keeps one of each entry written since the test began and sorts them;
 7. closes its tabs, quits the STP it launched (quit Apple event, `SIGTERM` only to its own pid if that fails), removes its `Extensions.plist` entry, and unregisters the build (`pluginkit -r`, `lsregister -u`). The cleanup is synchronous and also runs from an exit handler, so Ctrl-C leaves nothing behind either. The extension's storage under STP's `WebExtensions/Default/` stays, so `viaduct --logs com.viaduct.test.<app>` can still read the full ring afterwards.
 
-Safari itself is never quit, focused or reconfigured.
+Safari itself is never quit, focused or reconfigured, but it isn't isolated either: PlugInKit registrations are system-wide, so a running Safari discovers the test build the moment step 2 registers it, and again when step 7 removes it. Safari 27.3 (22626.1.17) can crash on that when its Settings → Extensions pane is open. While inserting the new row, `-[ExtensionsPreferences tableView:viewForTableColumn:row:]` asks whether the extension is enabled, Safari decides to disable and block it (`-[WBSExtensionsController _disableAndBlockExtension:]`), and removing the row in the middle of the insert throws inside `NSTableRowData`, which aborts Safari (seen once in a Bitwarden `--test`, 2026-12-17). Close that pane before running `--test`.
 
 ### What it can't tell you
 
