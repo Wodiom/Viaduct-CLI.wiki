@@ -115,7 +115,7 @@ These were live-tested against the complexity corpus (see `test extensions/ratin
 
 | Extension | Status | Result at the time |
 |-----------|--------|--------------------|
-| **Bitwarden** | ⚠️ Partial | UI loads and works. The WASM SDK and passkeys are platform limits, not conversion bugs. |
+| **Bitwarden** | ⚠️ Partial | UI loads and works. The WASM SDK and passkeys are platform limits, not conversion bugs. **2026.5.1 (2026-12-17, `--test` in STP 27):** the background used to fail at boot because the SDK's webpack chunk was required before its pre-registered tag ran (`0832432`, G2). With that fixed it boots, then hangs in Bitwarden's own Safari-only vault-timeout loop, which needs Bitwarden's Safari app and a required `nativeMessaging` permission ([[Testing and Debugging]]). |
 | **Loom** | ⚠️ Partial | Shim intact, popup blank while logged out (it opens web signup by design). `tabCapture` / `desktopCapture` are dropped, so recording is a platform limit. Logged-in flow unverified. |
 | **Honey** | ⚠️ Partial | Background runs, network works, and a real `setBadgeText` init-abort got fixed out of it. Popup still comes up empty: `stores:action` never gets a reply on Safari. **Resolved on 1.9.x**, see the row above; the diagnosis in this line was wrong, `stores:action` was being rejected rather than dropped. |
 
