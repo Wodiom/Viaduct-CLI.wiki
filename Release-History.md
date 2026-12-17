@@ -8,12 +8,6 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 
 ---
 
-## v3.1.0, 2026-12-16
-
-**Theme: tell Viaduct.app which features need the Xcode-built host app.**
-
-- Report `hostAppFeatures` in `--analyze --json` (`4f4d2c1`): `nativeMessaging`, `downloads` and `proxy`, always present, `[]` when none apply. Viaduct.app reads it to warn before installing an extension without Xcode, as a Safari temporary extension, which has no host app to run them. The conversion's own checks for the same three features now share these helpers. See [[Analyzer]].
-
 ## v3.2.0, 2026-12-17 (pre-release on npm `next`)
 
 **Theme: ship and test from viaduct itself, and a sweep of fixes from a full QA pass.**
@@ -42,6 +36,12 @@ Cross-references: [[Runtime Shim]] · [[Manifest Transform]] · [[Analyzer]] · 
 - CLI: refuse a blank `--output` (`6507b98`); answer `--version`/`--help` before reading the config and refuse a config that isn't an object (`df6144c`); let a config boolean give way to a conflicting typed flag (`75f5225`); accept only Apple's categories for `--app-category` (`979601b`); write `--result` and the `--json` error on early stops (`955efdf`); clean up after SIGHUP (`6df8c8f`); catch edits saved during the first `--watch` conversion (`a9759f9`). See [[CLI Reference]].
 - Build: find the built app when the packager decomposes an accented or Hangul name (`5b5e26c`); tell the appex from an app named "Extension" (`b32a1fb`); report the refused device and its real state in `--result` (`dd64de2`). `--clean` keeps a decomposed project (`21563d4`) and refuses a directory no run wrote, the home folder, or a parent of it or of the current directory (`f68d338`, `bdb3805`). See [[Build and Install]].
 - Require Node 18.11 (`4cee6e2`), ship only compiled `.js` under `dist/runtime` (`24d17a3`), run CI on Node 18.20, 20 and 24 (`4015cce`), and refuse a release whose tag isn't `v<package.json version>` (`bc7647a`). See [[Testing and Debugging]].
+
+## v3.1.0, 2026-12-16
+
+**Theme: tell Viaduct.app which features need the Xcode-built host app.**
+
+- Report `hostAppFeatures` in `--analyze --json` (`4f4d2c1`): `nativeMessaging`, `downloads` and `proxy`, always present, `[]` when none apply. Viaduct.app reads it to warn before installing an extension without Xcode, as a Safari temporary extension, which has no host app to run them. The conversion's own checks for the same three features now share these helpers. See [[Analyzer]].
 
 ## v3.0.0, 2026-12-11
 
